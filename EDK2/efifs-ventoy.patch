@@ -1,0 +1,58 @@
+diff --git a/grub/grub-core/fs/iso9660.c b/grub/grub-core/fs/iso9660.c
+index c73cb9c..c323c85 100644
+--- a/grub/grub-core/fs/iso9660.c
++++ b/grub/grub-core/fs/iso9660.c
+@@ -51,0 +52,2 @@ GRUB_MOD_LICENSE ("GPLv3+");
++extern int g_fs_name_nocase;
++
+@@ -847,0 +850,3 @@ grub_iso9660_iterate_dir (grub_fshelp_node_t dir,
++	if (g_fs_name_nocase)
++	  ctx.type |= GRUB_FSHELP_CASE_INSENSITIVE;
++
+diff --git a/src/file.c b/src/file.c
+index eebe66e..c48451b 100644
+--- a/src/file.c
++++ b/src/file.c
+@@ -339 +339 @@ FileReadDir(EFI_GRUB_FILE *File, UINTN *Len, VOID *Data)
+-	if (*Len < MINIMUM_INFO_LENGTH) {
++	if (*Len < sizeof(EFI_FILE_INFO)) {
+@@ -363 +363,5 @@ FileReadDir(EFI_GRUB_FILE *File, UINTN *Len, VOID *Data)
+-		PrintStatusError(Status, L"Directory listing failed");
++		if (Status == EFI_BUFFER_TOO_SMALL) {
++			*Len = MINIMUM_INFO_LENGTH;
++		} else {
++			PrintStatusError(Status, L"Directory listing failed");
++		}
+@@ -553 +557 @@ FileGetInfo(EFI_FILE_HANDLE This, EFI_GUID *Type, UINTN *Len, VOID *Data)
+-		if (*Len < MINIMUM_INFO_LENGTH) {
++		if (*Len < sizeof(EFI_FILE_INFO)) {
+@@ -576 +580 @@ FileGetInfo(EFI_FILE_HANDLE This, EFI_GUID *Type, UINTN *Len, VOID *Data)
+-			if (Status != EFI_BUFFER_TOO_SMALL)
++			if (Status != EFI_BUFFER_TOO_SMALL) {
+@@ -577,0 +582,3 @@ FileGetInfo(EFI_FILE_HANDLE This, EFI_GUID *Type, UINTN *Len, VOID *Data)
++			} else {
++				*Len = MINIMUM_INFO_LENGTH;
++			}
+@@ -589 +596 @@ FileGetInfo(EFI_FILE_HANDLE This, EFI_GUID *Type, UINTN *Len, VOID *Data)
+-		if (*Len < MINIMUM_FS_INFO_LENGTH) {
++		if (*Len < sizeof(EFI_FILE_SYSTEM_INFO)) {
+@@ -626 +633 @@ FileGetInfo(EFI_FILE_HANDLE This, EFI_GUID *Type, UINTN *Len, VOID *Data)
+-				if (Status != EFI_BUFFER_TOO_SMALL)
++				if (Status != EFI_BUFFER_TOO_SMALL) {
+@@ -627,0 +635,3 @@ FileGetInfo(EFI_FILE_HANDLE This, EFI_GUID *Type, UINTN *Len, VOID *Data)
++				} else {
++					*Len = MINIMUM_FS_INFO_LENGTH;
++				}
+diff --git a/src/logging.c b/src/logging.c
+index d208b2a..c4996b2 100644
+--- a/src/logging.c
++++ b/src/logging.c
+@@ -45,0 +46,2 @@ UINTN LogLevel = DEFAULT_LOGLEVEL;
++int g_fs_name_nocase = 0;
++
+@@ -74,0 +77,5 @@ SetLogging(VOID)
++	i = LogVarSize;
++	Status = RT->GetVariable(L"FS_NAME_NOCASE", &ShellVariable, NULL, &i, LogVar);
++	if (Status == EFI_SUCCESS)
++		g_fs_name_nocase = 1;
++

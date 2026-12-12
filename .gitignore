@@ -1,0 +1,11 @@
+/build/
+/GRUB2/SRC/
+/GRUB2/INSTALL/
+/GRUB2/NBP/
+/GRUB2/PXE/
+/INSTALL/qurtoy_materials_build/
+/INSTALL/dbg.img
+/INSTALL/log.txt
+/INSTALL/ventoy-*-linux.tar.gz
+/INSTALL/ventoy-*-livecd.iso
+/INSTALL/ventoy-*-windows.zip

@@ -1,0 +1,3 @@
+bb0da15d7ca1371d2433e6b9b9886bc205df16ab9807e4abef5b3c7f851ac054  ventoy-0.0.1-linux.tar.gz
+59e06d289c60b1ba8341f177282bc2fbbaeac915605c75ae3d6b788bc5f007b1  ventoy-0.0.1-livecd.iso
+50e19b3abbd235343344d235ebcf99ce223c4cdc8ab6b9af61fa919333c331cc  ventoy-0.0.1-windows.zip
