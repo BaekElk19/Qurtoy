@@ -28,7 +28,7 @@
 | **ARM64 / AArch64** | ARM64 UEFI |
 | **龙芯 LoongArch64** | LoongArch64 UEFI。用 Windows 工具全新制盘时，Qurtoy 还会把龙芯 EFI 入口写入数据分区，供部分昆仑固件识别。 |
 
-Qurtoy 把 Ventoy 的引导逻辑移植到 [GRUB 2.14](GRUB2/MOD_SRC/grub-2.14/)，加入龙芯引导和运行时，也保留了 Ventoy 的常用功能。
+## 常用功能
 
 - **从镜像直接启动。** 支持 ISO、WIM、IMG、VHD/VHDX、EFI。可用格式取决于目标架构和镜像。
 - **在一只盘上管理镜像。** `F3` 在列表和树形菜单之间切换，`F2` [浏览本地磁盘](https://www.ventoy.net/en/doc_browser.html)。
@@ -41,7 +41,7 @@ Qurtoy 把 Ventoy 的引导逻辑移植到 [GRUB 2.14](GRUB2/MOD_SRC/grub-2.14/)
 | 龙芯 LoongArch64 · QEMU | 1.1.19-qur.1.0.5 | 进入 Qurtoy 中文图形菜单并识别测试 ISO |
 | 龙芯 LoongArch64 · QEMU | 1.1.19-qur.1.0.3 | ISO9660 和 UDF 测试镜像执行了镜像内的 EFI 程序 |
 | x86-64 · QEMU | 1.1.19-qur.1.0.3 | 从升级后的启动盘进入测试 ISO 的 Linux init |
-| ARM64 · 安装包核对 | 1.1.19-qur.1.0.5 | 确认包内 ARM64 EFI 入口和 GRUB 模块。该版本的系统启动待复测。 |
+| ARM64 · 安装包核对 | 1.1.19-qur.1.0.5 | 核对了安装包里的 ARM64 UEFI 启动文件。该版本的系统启动待复测。 |
 
 ## 提交测试记录
 
