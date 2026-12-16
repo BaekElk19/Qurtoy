@@ -266,7 +266,11 @@ int Ventoy2DiskDestroy(void);
 PHY_DRIVE_INFO * GetPhyDriveInfoById(int Id);
 PHY_DRIVE_INFO * GetPhyDriveInfoByPhyDrive(int PhyDrive);
 int ParseCmdLineOption(LPSTR lpCmdLine);
+#define QURTOY_REPO_URL_W L"https://github.com/BaekElk19/Qurtoy"
 BOOL QurtoyRequireActivationCode(HINSTANCE hInstance);
+UINT QurtoyGetWindowDpi(HWND hWnd);
+int QurtoyScaleDpi(int val, UINT dpi);
+HFONT QurtoyCreatePtFont(UINT dpi, int ptSize, int weight, const WCHAR *faceName);
 typedef enum
 {
     VENTOY_INSTALL_SUCCESS = 0,
