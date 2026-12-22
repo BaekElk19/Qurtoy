@@ -68,3 +68,26 @@ if command -v loongarch64-linux-gnu-gcc >/dev/null 2>&1; then
         TARGET_RANLIB=loongarch64-linux-gnu-ranlib
     sh install.sh loongarch64
 fi
+
+MIPS64EL_CC=""
+if command -v mips64el-linux-gnuabi64-gcc >/dev/null 2>&1; then
+    MIPS64EL_CC=mips64el-linux-gnuabi64-gcc
+elif command -v mips64el-linux-gnuabi64-gcc-12 >/dev/null 2>&1; then
+    MIPS64EL_CC=mips64el-linux-gnuabi64-gcc-12
+fi
+
+if [ -n "$MIPS64EL_CC" ]; then
+    build_target mips64el-efi \
+        --prefix="$VT_GRUB_DIR/INSTALL/" \
+        --target=mips64el --with-platform=efi \
+        --host=x86_64-linux-gnu \
+        --disable-werror \
+        HOST_CC=x86_64-linux-gnu-gcc \
+        BUILD_CC=gcc \
+        TARGET_CC="$MIPS64EL_CC" \
+        TARGET_OBJCOPY=mips64el-linux-gnuabi64-objcopy \
+        TARGET_STRIP=mips64el-linux-gnuabi64-strip \
+        TARGET_NM=mips64el-linux-gnuabi64-nm \
+        TARGET_RANLIB=mips64el-linux-gnuabi64-ranlib
+    sh install.sh mips64el
+fi

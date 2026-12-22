@@ -47,6 +47,9 @@ ventoy/ventoy_loongarch64.efi
 ventoy/vtoyutil_loongarch64.efi
 ventoy/iso9660_loongarch64.efi
 ventoy/udf_loongarch64.efi
+grub/mips64el-efi/normal.mod
+EFI/BOOT/BOOTMIPS.EFI
+ventoy/ventoy_mips64.cpio
 EOF
 }
 
@@ -86,13 +89,13 @@ generate_manifest() {
             echo "sha256 $path $(sha256_of "$install_dir/$path")"
         done
 
-        for path in ventoy/ventoy.cpio ventoy/ventoy_arm64.cpio ventoy/ventoy_loongarch64.cpio; do
+        for path in ventoy/ventoy.cpio ventoy/ventoy_arm64.cpio ventoy/ventoy_loongarch64.cpio ventoy/ventoy_mips64.cpio; do
             if [ -f "$install_dir/$path" ]; then
                 echo "source_sha256 $path $(sha256_of "$install_dir/$path")"
             fi
         done
 
-        for path in ventoy/ventoy.cpio ventoy/ventoy_loongarch64.cpio; do
+        for path in ventoy/ventoy.cpio ventoy/ventoy_loongarch64.cpio ventoy/ventoy_mips64.cpio; do
             echo "embedded_sha256 $path $(sha256_of "$mnt/$path")"
         done
 
@@ -207,7 +210,7 @@ verify_manifest() {
 
     expected=$(manifest_value "$manifest" mips_path_count)
     count=$(find "$mnt" \( -iname '*mips*' -o -path '*/mips64el-efi*' \) -print | wc -l)
-    if [ "$count" != "$expected" ] || [ "$count" != "0" ]; then
+    if [ "$count" != "$expected" ] || [ "$count" -eq 0 ]; then
         echo "ERROR: embedded MIPS path count mismatch: expected $expected actual $count" >&2
         exit 1
     fi

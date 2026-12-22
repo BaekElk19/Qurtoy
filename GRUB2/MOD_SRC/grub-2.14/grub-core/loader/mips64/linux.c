@@ -17,10 +17,12 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <grub/types.h>
 #include <grub/efi/api.h>
 #include <grub/efi/efi.h>
 #include <grub/elf.h>
 #include <grub/elfload.h>
+#include <grub/file.h>
 #include <grub/loader.h>
 #include <grub/dl.h>
 #include <grub/mm.h>
@@ -38,7 +40,6 @@
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
-#define _ull unsigned long long
 #pragma GCC diagnostic ignored "-Wcast-align"
 
 typedef  unsigned long size_t;
@@ -64,7 +65,7 @@ grub_uint64_t tempMemsize = 0;
 grub_uint32_t free_index = 0;
 grub_uint32_t reserve_index = 0;
 grub_uint32_t acpi_table_index = 0;
-grub_uint32_t acpi_nvs_index = 0;  
+grub_uint32_t acpi_nvs_index = 0;
 
 #define LINUX_MAX_ARGC  1024
 static int ventoy_debug = 0;
@@ -73,11 +74,13 @@ static int ventoy_linux_argc = 0;
 static char **ventoy_linux_args = NULL;
 static int ventoy_extra_initrd_num = 0;
 static char *ventoy_extra_initrd_list[256];
+
+extern grub_uint8_t *g_ventoy_cpio_buf;
+extern grub_uint32_t g_ventoy_cpio_size;
+
 static grub_err_t
 grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
-		 int argc, char *argv[]);
-
-
+                 int argc, char *argv[]);
 
 static inline grub_size_t
 page_align (grub_size_t size)
@@ -128,381 +131,385 @@ find_mmap_size (void)
   return page_align (mmap_size);
 }
 
-
-static void ventoy_debug_pause(void)
+static void
+ventoy_debug_pause (void)
 {
-    char key;
+  char key;
 
-    if (0 == ventoy_debug) 
+  if (ventoy_debug == 0)
+    return;
+
+  grub_printf ("press Enter to continue ......\n");
+  while (1)
     {
-        return;
+      key = grub_getkey ();
+      if (key == '\n' || key == '\r')
+        break;
     }
-    
-    grub_printf("press Enter to continue ......\n");
-    while (1)
-    {
-        key = grub_getkey();
-        if (key == '\n' || key == '\r')
-        {
-            break;
-        }
-    }    
 }
 
-static int ventoy_preboot(void)
+static void
+ventoy_extra_initrd_clear (void)
 {
-    int i;
-    const char *file;
-    char buf[128];
+  int i;
 
-    if (ventoy_debug) 
-    {
-        grub_printf("ventoy_preboot %d %d\n", ventoy_linux_argc, ventoy_initrd_called);
-        ventoy_debug_pause();
-    }
+  for (i = 0; i < ventoy_extra_initrd_num; i++)
+    grub_free (ventoy_extra_initrd_list[i]);
 
-    if (ventoy_linux_argc == 0)
-    {
-        return 0;
-    }
+  ventoy_extra_initrd_num = 0;
+  grub_memset (ventoy_extra_initrd_list, 0, sizeof (ventoy_extra_initrd_list));
+}
 
-    if (ventoy_initrd_called)
-    {
-        ventoy_initrd_called = 0;
-        return 0;
-    }
-
-    grub_snprintf(buf, sizeof(buf), "mem:%s:size:%s", grub_env_get("ventoy_cpio_addr"), grub_env_get("ventoy_cpio_size"));
-
-    ventoy_extra_initrd_list[ventoy_extra_initrd_num++] = grub_strdup(buf);
-
-    file = grub_env_get("vtoy_img_part_file");
-    if (file)
-    {
-        ventoy_extra_initrd_list[ventoy_extra_initrd_num++] = grub_strdup(file);
-    }
-
-    if (ventoy_debug) 
-    {
-        grub_printf("========== initrd list ==========\n");
-        for (i = 0; i < ventoy_extra_initrd_num; i++)
-        {
-            grub_printf("%s\n", ventoy_extra_initrd_list[i]);
-        }
-        grub_printf("=================================\n");
-        
-        ventoy_debug_pause();
-    }
-
-    grub_cmd_initrd(NULL, ventoy_extra_initrd_num, ventoy_extra_initrd_list);
-
+static int
+ventoy_extra_initrd_add (const char *path)
+{
+  if (!path || ventoy_extra_initrd_num >= (int) ARRAY_SIZE (ventoy_extra_initrd_list))
     return 0;
+
+  ventoy_extra_initrd_list[ventoy_extra_initrd_num] = grub_strdup (path);
+  if (!ventoy_extra_initrd_list[ventoy_extra_initrd_num])
+    return 0;
+
+  ventoy_extra_initrd_num++;
+  return 1;
 }
 
-static int ventoy_boot_opt_filter(char *opt)
+static void
+ventoy_extra_initrd_add_base (void)
 {
-    if (grub_strcmp(opt, "noinitrd") == 0)
+  const char *addr;
+  const char *size;
+  const char *file;
+  char buf[128];
+
+  addr = grub_env_get ("ventoy_cpio_addr");
+  size = grub_env_get ("ventoy_cpio_size");
+  if (addr && size)
     {
+      grub_snprintf (buf, sizeof (buf), "mem:%s:size:%s", addr, size);
+      ventoy_extra_initrd_add (buf);
+    }
+  else if (g_ventoy_cpio_buf && g_ventoy_cpio_size)
+    {
+      grub_snprintf (buf, sizeof (buf), "mem:0x%llx:size:%u",
+                     (unsigned long long) (grub_addr_t) g_ventoy_cpio_buf,
+                     g_ventoy_cpio_size);
+      ventoy_extra_initrd_add (buf);
+      grub_dprintf ("linux",
+                    "Ventoy initrd uses cpio globals addr=%p size=%u\n",
+                    g_ventoy_cpio_buf, g_ventoy_cpio_size);
+    }
+
+  file = grub_env_get ("vtoy_img_part_file");
+  if (file)
+    ventoy_extra_initrd_add (file);
+}
+
+static int
+ventoy_preboot (void)
+{
+  int i;
+
+  if (ventoy_debug)
+    {
+      grub_printf ("ventoy_preboot %d %d\n", ventoy_linux_argc, ventoy_initrd_called);
+      ventoy_debug_pause ();
+    }
+
+  if (ventoy_linux_argc == 0)
+    return 0;
+
+  if (ventoy_initrd_called)
+    {
+      ventoy_initrd_called = 0;
+      return 0;
+    }
+
+  ventoy_extra_initrd_add_base ();
+
+  if (ventoy_debug)
+    {
+      grub_printf ("========== initrd list ==========\n");
+      for (i = 0; i < ventoy_extra_initrd_num; i++)
+        grub_printf ("%s\n", ventoy_extra_initrd_list[i]);
+      grub_printf ("=================================\n");
+      ventoy_debug_pause ();
+    }
+
+  grub_dprintf ("linux", "Ventoy preboot injects %d initrd components\n",
+                ventoy_extra_initrd_num);
+  grub_cmd_initrd (NULL, ventoy_extra_initrd_num, ventoy_extra_initrd_list);
+
+  return 0;
+}
+
+static int
+ventoy_boot_opt_filter (char *opt)
+{
+  if (grub_strcmp (opt, "noinitrd") == 0)
+    return 1;
+
+  if (grub_strcmp (opt, "vga=current") == 0)
+    return 1;
+
+  if (grub_strncmp (opt, "rdinit=", 7) == 0)
+    {
+      if (grub_strcmp (opt, "rdinit=/vtoy/vtoy") != 0)
+        {
+          opt[0] = 'v';
+          opt[1] = 't';
+        }
+      return 0;
+    }
+
+  if (grub_strncmp (opt, "init=", 5) == 0)
+    {
+      opt[0] = 'v';
+      opt[1] = 't';
+      return 0;
+    }
+
+  if (grub_strncmp (opt, "dm=", 3) == 0)
+    {
+      opt[0] = 'D';
+      opt[1] = 'M';
+      return 0;
+    }
+
+  if (ventoy_debug)
+    {
+      if (grub_strcmp (opt, "quiet") == 0)
+        return 1;
+
+      if (grub_strncmp (opt, "loglevel=", 9) == 0)
+        return 1;
+
+      if (grub_strcmp (opt, "splash") == 0)
         return 1;
     }
 
-    if (grub_strcmp(opt, "vga=current") == 0)
-    {
-        return 1;
-    }
-
-    if (grub_strncmp(opt, "rdinit=", 7) == 0)
-    {
-        if (grub_strcmp(opt, "rdinit=/vtoy/vtoy") != 0)
-        {
-            opt[0] = 'v';
-            opt[1] = 't';
-        }
-        return 0;
-    }
-    
-    if (grub_strncmp(opt, "init=", 5) == 0)
-    {
-        opt[0] = 'v';
-        opt[1] = 't';
-        return 0;
-    }
-
-    if (grub_strncmp(opt, "dm=", 3) == 0)
-    {
-        opt[0] = 'D';
-        opt[1] = 'M';
-        return 0;
-    }
-
-    if (ventoy_debug)
-    {
-        if (grub_strcmp(opt, "quiet") == 0)
-        {
-            return 1;
-        }
-        
-        if (grub_strncmp(opt, "loglevel=", 9) == 0)
-        {
-            return 1;
-        }
-        
-        if (grub_strcmp(opt, "splash") == 0)
-        {
-            return 1;
-        }
-    }
-
-    return 0;
+  return 0;
 }
 
-static int ventoy_bootopt_hook(int argc, char *argv[])
+static int
+ventoy_bootopt_hook (int argc, char *argv[])
 {
-    int i;
-    int TmpIdx;
-    int count = 0;
-    const char *env;
-    char c;
-    char *newenv;
-    char *last, *pos;
+  int i;
+  int tmp_idx;
+  int count = 0;
+  const char *env;
+  char c;
+  char *newenv;
+  char *last, *pos;
 
-    //grub_printf("ventoy_bootopt_hook: %d %d\n", argc, ventoy_linux_argc);
+  if (ventoy_linux_argc == 0)
+    return 0;
 
-    if (ventoy_linux_argc == 0)
+  for (tmp_idx = 0; tmp_idx < argc; tmp_idx++)
     {
-        return 0;
+      if (ventoy_boot_opt_filter (argv[tmp_idx]))
+        continue;
+
+      if (grub_strncmp (argv[tmp_idx], "--", 2) == 0)
+        break;
+
+      ventoy_linux_args[count++] = grub_strdup (argv[tmp_idx]);
     }
 
-    /* To avoid --- parameter, we split two parts */
-    for (TmpIdx = 0; TmpIdx < argc; TmpIdx++)
+  for (i = 0; i < ventoy_linux_argc; i++)
     {
-        if (ventoy_boot_opt_filter(argv[TmpIdx]))
-        {
-            continue;
-        }
+      ventoy_linux_args[count] = ventoy_linux_args[i + (LINUX_MAX_ARGC / 2)];
+      ventoy_linux_args[i + (LINUX_MAX_ARGC / 2)] = NULL;
 
-        if (grub_strncmp(argv[TmpIdx], "--", 2) == 0)
+      if (ventoy_linux_args[count][0] == '@')
         {
-            break;
-        }
-
-        ventoy_linux_args[count++] = grub_strdup(argv[TmpIdx]);
-    }
-
-    for (i = 0; i < ventoy_linux_argc; i++)
-    {
-        ventoy_linux_args[count] = ventoy_linux_args[i + (LINUX_MAX_ARGC / 2)];
-        ventoy_linux_args[i + (LINUX_MAX_ARGC / 2)] = NULL;
-        
-        if (ventoy_linux_args[count][0] == '@')
-        {
-            env = grub_env_get(ventoy_linux_args[count] + 1);
-            if (env)
+          env = grub_env_get (ventoy_linux_args[count] + 1);
+          if (env)
             {
-                grub_free(ventoy_linux_args[count]);
+              grub_free (ventoy_linux_args[count]);
 
-                newenv = grub_strdup(env);
-                last =  newenv;
+              newenv = grub_strdup (env);
+              last = newenv;
 
-                while (*last)
+              while (*last)
                 {
-                    while (*last)
-                    {
-                        if (*last != ' ' && *last != '\t')
-                        {
-                            break;
-                        }
-                        last++;
-                    }
+                  while (*last == ' ' || *last == '\t')
+                    last++;
 
-                    if (*last == 0)
-                    {
-                        break;
-                    }
+                  pos = last;
+                  while (*pos && *pos != ' ' && *pos != '\t')
+                    pos++;
 
-                    for (pos = last; *pos; pos++)
+                  if (*pos)
                     {
-                        if (*pos == ' ' || *pos == '\t')
-                        {
-                            c = *pos;
-                            *pos = 0;
-                            if (0 == ventoy_boot_opt_filter(last))
-                            {
-                                ventoy_linux_args[count++] = grub_strdup(last);
-                            }
-                            *pos = c;
-                            break;
-                        }
+                      c = *pos;
+                      *pos = 0;
+                      if (ventoy_boot_opt_filter (last) == 0)
+                        ventoy_linux_args[count++] = grub_strdup (last);
+                      *pos = c;
+                      last = pos + 1;
                     }
-
-                    if (*pos == 0)
+                  else
                     {
-                        if (0 == ventoy_boot_opt_filter(last))
-                        {
-                            ventoy_linux_args[count++] = grub_strdup(last);                            
-                        }
-                        break;
+                      if (ventoy_boot_opt_filter (last) == 0)
+                        ventoy_linux_args[count++] = grub_strdup (last);
+                      break;
                     }
-
-                    last = pos + 1;
                 }
+
+              grub_free (newenv);
             }
-            else
+          else
             {
-                count++;
+              count++;
             }
         }
-        else
+      else
         {
-            count++;            
+          count++;
         }
     }
 
-    while (TmpIdx < argc)
+  for (; tmp_idx < argc; tmp_idx++)
     {
-        if (ventoy_boot_opt_filter(argv[TmpIdx]))
-        {
-            continue;
-        }
+      if (ventoy_boot_opt_filter (argv[tmp_idx]))
+        continue;
 
-        ventoy_linux_args[count++] = grub_strdup(argv[TmpIdx]);
-        TmpIdx++;
+      ventoy_linux_args[count++] = grub_strdup (argv[tmp_idx]);
     }
 
-    if (ventoy_debug)
+  if (ventoy_debug)
+    ventoy_linux_args[count++] = grub_strdup ("loglevel=7");
+
+  ventoy_linux_argc = count;
+
+  if (ventoy_debug)
     {
-        ventoy_linux_args[count++] = grub_strdup("loglevel=7");
+      grub_printf ("========== boot opt (%d) ==========\n", ventoy_linux_argc);
+      for (i = 0; i < ventoy_linux_argc; i++)
+        grub_printf ("%s ", ventoy_linux_args[i]);
+      grub_printf ("\n===================================\n");
+      ventoy_debug_pause ();
     }
 
-    ventoy_linux_argc = count;
-
-    if (ventoy_debug)
-    {
-        grub_printf("========== bootoption ==========\n");
-        for (i = 0; i < count; i++)
-        {
-            grub_printf("%s ", ventoy_linux_args[i]);
-        }  
-        grub_printf("\n================================\n");
-    }
-    
-    return 0;
+  return 0;
 }
 
 static grub_err_t
 grub_cmd_set_boot_opt (grub_command_t cmd __attribute__ ((unused)),
-		int argc, char *argv[])
+                       int argc, char *argv[])
 {
-    int i;
-    const char *vtdebug;
+  int i;
+  const char *vtdebug;
 
-    for (i = 0; i < argc; i++)
+  for (i = 0; i < argc; i++)
     {
-        ventoy_linux_args[ventoy_linux_argc + (LINUX_MAX_ARGC / 2) ] = grub_strdup(argv[i]);
-        ventoy_linux_argc++;
+      ventoy_linux_args[ventoy_linux_argc + (LINUX_MAX_ARGC / 2)] = grub_strdup (argv[i]);
+      ventoy_linux_argc++;
     }
 
-    vtdebug = grub_env_get("vtdebug_flag");
-    if (vtdebug && vtdebug[0])
-    {
-        ventoy_debug = 1;
-    }
+  vtdebug = grub_env_get ("vtdebug_flag");
+  if (vtdebug && vtdebug[0])
+    ventoy_debug = 1;
 
-    if (ventoy_debug) grub_printf("ventoy set boot opt %d\n", ventoy_linux_argc);
+  if (ventoy_debug)
+    grub_printf ("ventoy set boot opt %d\n", ventoy_linux_argc);
 
-    return 0;
+  return 0;
 }
 
 static grub_err_t
 grub_cmd_unset_boot_opt (grub_command_t cmd __attribute__ ((unused)),
-		int argc, char *argv[])
+                         int argc, char *argv[])
 {
-    int i;
-    
-    (void)argc;
-    (void)argv;
+  int i;
 
-    for (i = 0; i < LINUX_MAX_ARGC; i++)
+  (void) argc;
+  (void) argv;
+
+  for (i = 0; i < LINUX_MAX_ARGC; i++)
     {
-        if (ventoy_linux_args[i])
-        {
-            grub_free(ventoy_linux_args[i]);
-        }
+      if (ventoy_linux_args[i])
+        grub_free (ventoy_linux_args[i]);
     }
 
-    ventoy_debug = 0;
-    ventoy_linux_argc = 0;
-    ventoy_initrd_called = 0;
-    grub_memset(ventoy_linux_args, 0, sizeof(char *) * LINUX_MAX_ARGC);
-    return 0;
+  ventoy_debug = 0;
+  ventoy_linux_argc = 0;
+  ventoy_initrd_called = 0;
+  grub_memset (ventoy_linux_args, 0, sizeof (char *) * LINUX_MAX_ARGC);
+  return 0;
 }
 
 static grub_err_t
 grub_cmd_extra_initrd_append (grub_command_t cmd __attribute__ ((unused)),
-		int argc, char *argv[])
+                              int argc, char *argv[])
 {
-    int newclen = 0;
-    char *pos = NULL;
-    char *end = NULL;
-    char buf[256] = {0};
-    
-    if (argc != 1)
-    {
-        return 1;
-    }
+  grub_uint32_t i;
+  int newclen = 0;
+  char *pos = NULL;
+  char *end = NULL;
+  char buf[256] = {0};
+  const char *suffix = NULL;
+  const char *check_suffix[] = { ".ko", ".ko.zst", ".ko.xz", ".ko.gz" };
 
-    for (pos = argv[0]; *pos; pos++)
-    {
-        if (*pos == '/')
-        {
-            end = pos;
-        }
-    }
+  if (argc != 1)
+    return 1;
 
-    if (end)
+  if (grub_strstr (argv[0], ".ko"))
     {
-        /* grub2 newc bug workaround */
-        newclen = (int)grub_strlen(end + 1);
-        if ((110 + newclen) % 4 == 0)
+      if (ventoy_check_file_exist ("%s", argv[0]))
+        suffix = "";
+    }
+  else
+    {
+      for (i = 0; i < sizeof (check_suffix) / sizeof (check_suffix[0]); i++)
         {
-            grub_snprintf(buf, sizeof(buf), "newc:.%s:%s", end + 1, argv[0]);
-        }
-        else
-        {
-            grub_snprintf(buf, sizeof(buf), "newc:%s:%s", end + 1, argv[0]);
-        }
-    
-        if (ventoy_extra_initrd_num < 256)
-        {
-            ventoy_extra_initrd_list[ventoy_extra_initrd_num++] = grub_strdup(buf);        
+          if (ventoy_check_file_exist ("%s%s", argv[0], check_suffix[i]))
+            {
+              suffix = check_suffix[i];
+              break;
+            }
         }
     }
 
-    return 0;
+  if (!suffix)
+    {
+      grub_printf ("ko file <%s> not exist\n", argv[0]);
+      return 0;
+    }
+
+  for (pos = argv[0]; *pos; pos++)
+    {
+      if (*pos == '/')
+        end = pos;
+    }
+
+  if (end)
+    {
+      /* grub2 newc bug workaround */
+      newclen = (int) grub_strlen (end + 1);
+      if ((110 + newclen) % 4 == 0)
+        grub_snprintf (buf, sizeof (buf), "newc:.%s%s:%s%s", end + 1, suffix, argv[0], suffix);
+      else
+        grub_snprintf (buf, sizeof (buf), "newc:%s%s:%s%s", end + 1, suffix, argv[0], suffix);
+
+      ventoy_extra_initrd_add (buf);
+    }
+
+  return 0;
 }
 
 static grub_err_t
 grub_cmd_extra_initrd_reset (grub_command_t cmd __attribute__ ((unused)),
-		int argc, char *argv[])
+                             int argc, char *argv[])
 {
-    int i;
-    
-    (void)argc;
-    (void)argv;
+  (void) cmd;
+  (void) argc;
+  (void) argv;
 
-    for (i = 0; i < ventoy_extra_initrd_num; i++)
-    {
-        if (ventoy_extra_initrd_list[i])
-        {
-            grub_free(ventoy_extra_initrd_list[i]);
-        }
-    }
-
-    grub_memset(ventoy_extra_initrd_list, 0, sizeof(ventoy_extra_initrd_list));
-
-    return 0;
+  ventoy_extra_initrd_clear ();
+  return 0;
 }
-
 
 static grub_err_t
 grub_linux_boot (void)
@@ -511,17 +518,17 @@ grub_linux_boot (void)
   grub_int8_t checksum = 0;
   grub_efi_memory_descriptor_t * lsdesc = NULL;
 
-  ventoy_preboot();
+  ventoy_preboot ();
 
   grub_memset (&state, 0, sizeof (state));
 
   /* Boot the kernel.  */
   state.gpr[1] = entry_addr;
-  grub_dprintf("loongson", "entry_addr is 0x%llx\n", (_ull)state.gpr[1]);
+  grub_dprintf("loongson", "entry_addr is %p\n", (void *) state.gpr[1]);
   state.gpr[4] = linux_argc;
-  grub_dprintf("loongson", "linux_argc is %lld\n", (_ull)state.gpr[4]);
+  grub_dprintf("loongson", "linux_argc is %d\n", (int) state.gpr[4]);
   state.gpr[5] = (grub_addr_t) linux_args_addr;
-  grub_dprintf("loongson", "args_addr is 0x%llx\n", (_ull)state.gpr[5]);
+  grub_dprintf("loongson", "args_addr is %p\n", (void *) state.gpr[5]);
 
   if(grub_efi_is_loongson ())
   {
@@ -539,7 +546,7 @@ grub_linux_boot (void)
     struct memmap free_mem[GRUB_EFI_LOONGSON_MMAP_MAX];
     struct memmap acpi_table_mem[GRUB_EFI_LOONGSON_MMAP_MAX];
     struct memmap acpi_nvs_mem[GRUB_EFI_LOONGSON_MMAP_MAX];
-  
+
     grub_memset(reserve_mem, 0, sizeof(struct memmap) * GRUB_EFI_LOONGSON_MMAP_MAX);
     grub_memset(free_mem, 0, sizeof(struct memmap) * GRUB_EFI_LOONGSON_MMAP_MAX);
     grub_memset(acpi_table_mem, 0, sizeof(struct memmap) * GRUB_EFI_LOONGSON_MMAP_MAX);
@@ -573,10 +580,9 @@ grub_linux_boot (void)
     }else{
       new_interface_flag = 0;
       grub_dprintf("loongson", "get old parameter interface\n");
-      
     }
     state.gpr[6] = (grub_uint64_t)tmp_boot_params;
-    grub_dprintf("loongson", "boot_params is 0x%llx\n", (_ull)state.gpr[6]);
+    grub_dprintf("loongson", "boot_params is %p\n", (void *) state.gpr[6]);
 
     mmap_size = find_mmap_size ();
     if (! mmap_size)
@@ -586,7 +592,6 @@ grub_linux_boot (void)
       return grub_error (GRUB_ERR_IO, "cannot allocate memory map");
     err = grub_efi_finish_boot_services (&mmap_size, mmap_buf, NULL,
                                          &desc_size, NULL);
-    //grub_printf("%s-%d\n", __func__, __LINE__);
     if (err)
      return err;
 
@@ -596,47 +601,52 @@ grub_linux_boot (void)
         return -1;
 
       tmp_index = new_interface_mem -> mapcount;
-      //grub_printf("%s-%d mapcount %d\n", __func__, __LINE__, tmp_index);
 
       /*
        According to UEFI SPEC,mmap_buf is the accurate Memory Map array \
-       now we can fill platform specific memory structure. 
+       now we can fill platform specific memory structure.
        */
       for(lsdesc = mmap_buf; lsdesc < (grub_efi_memory_descriptor_t *)((char *)mmap_buf + mmap_size); lsdesc = (grub_efi_memory_descriptor_t *)((char *)lsdesc + desc_size))
       {
         /* Recovery */
         if((lsdesc->type != GRUB_EFI_ACPI_RECLAIM_MEMORY) && \
-			(lsdesc->type != GRUB_EFI_ACPI_MEMORY_NVS) && \
-			(lsdesc->type != GRUB_EFI_RUNTIME_SERVICES_DATA) && \
-			(lsdesc->type != GRUB_EFI_RUNTIME_SERVICES_CODE) && \
-			(lsdesc->type != GRUB_EFI_RESERVED_MEMORY_TYPE) && \
-			(lsdesc->type != GRUB_EFI_PAL_CODE)) 
-	{
+	   (lsdesc->type != GRUB_EFI_ACPI_MEMORY_NVS) && \
+	   (lsdesc->type != GRUB_EFI_RUNTIME_SERVICES_DATA) && \
+	   (lsdesc->type != GRUB_EFI_RUNTIME_SERVICES_CODE) && \
+	   (lsdesc->type != GRUB_EFI_RESERVED_MEMORY_TYPE) && \
+	   (lsdesc->type != GRUB_EFI_PAL_CODE))
+	  {
 
-	  free_mem[free_index].memtype = GRUB_EFI_LOONGSON_SYSTEM_RAM_LOW;
-	  free_mem[free_index].memstart = (lsdesc->physical_start) & 0xffffffffffff;
-	  free_mem[free_index].memsize = lsdesc->num_pages * 4096;
-	  free_index++;
-	  /*ACPI*/
-	}else if((lsdesc->type == GRUB_EFI_ACPI_RECLAIM_MEMORY)){
-	  acpi_table_mem[acpi_table_index].memtype = GRUB_EFI_LOONGSON_ACPI_TABLE;
-	  acpi_table_mem[acpi_table_index].memstart = (lsdesc->physical_start) & 0xffffffffffff;
-	  acpi_table_mem[acpi_table_index].memsize = lsdesc->num_pages * 4096;
-	  acpi_table_index++;
+	    free_mem[free_index].memtype = GRUB_EFI_LOONGSON_SYSTEM_RAM_LOW;
+	    free_mem[free_index].memstart = (lsdesc->physical_start) & 0xffffffffffff;
+	    free_mem[free_index].memsize = lsdesc->num_pages * 4096;
+	    free_index++;
+	    /*ACPI*/
+	  }
+	else if(lsdesc->type == GRUB_EFI_ACPI_RECLAIM_MEMORY)
+	  {
+	    acpi_table_mem[acpi_table_index].memtype = GRUB_EFI_LOONGSON_ACPI_TABLE;
+	    acpi_table_mem[acpi_table_index].memstart = (lsdesc->physical_start) & 0xffffffffffff;
+	    acpi_table_mem[acpi_table_index].memsize = lsdesc->num_pages * 4096;
+	    acpi_table_index++;
 
-	}else if((lsdesc->type == GRUB_EFI_ACPI_MEMORY_NVS)){
-	  acpi_nvs_mem[acpi_nvs_index].memtype = GRUB_EFI_LOONGSON_ACPI_NVS;
-	  acpi_nvs_mem[acpi_nvs_index].memstart = (lsdesc->physical_start) & 0xffffffffffff;
-	  acpi_nvs_mem[acpi_nvs_index].memsize = lsdesc->num_pages * 4096;
-	  acpi_nvs_index++;
+	  }
+	else if(lsdesc->type == GRUB_EFI_ACPI_MEMORY_NVS)
+	  {
+	    acpi_nvs_mem[acpi_nvs_index].memtype = GRUB_EFI_LOONGSON_ACPI_NVS;
+	    acpi_nvs_mem[acpi_nvs_index].memstart = (lsdesc->physical_start) & 0xffffffffffff;
+	    acpi_nvs_mem[acpi_nvs_index].memsize = lsdesc->num_pages * 4096;
+	    acpi_nvs_index++;
 
-	  /* Reserve */
-	}else{ 
-	  reserve_mem[reserve_index].memtype = GRUB_EFI_LOONGSON_MEMORY_RESERVED;
-	  reserve_mem[reserve_index].memstart = (lsdesc->physical_start) & 0xffffffffffff;
-	  reserve_mem[reserve_index].memsize = lsdesc->num_pages * 4096;
-	  reserve_index++;
-	}
+	    /* Reserve */
+	  }
+	else
+	  {
+	    reserve_mem[reserve_index].memtype = GRUB_EFI_LOONGSON_MEMORY_RESERVED;
+	    reserve_mem[reserve_index].memstart = (lsdesc->physical_start) & 0xffffffffffff;
+	    reserve_mem[reserve_index].memsize = lsdesc->num_pages * 4096;
+	    reserve_index++;
+	  }
       }
 
       /* Recovery sort */
@@ -645,12 +655,12 @@ grub_linux_boot (void)
         tempMemsize = free_mem[j].memsize;
         for(t = j + 1; t < free_index; t++)
         {
-          if((free_mem[j].memstart + tempMemsize == free_mem[t].memstart) && (free_mem[j].memtype == free_mem[t].memtype)) 
+          if((free_mem[j].memstart + tempMemsize == free_mem[t].memstart) && (free_mem[j].memtype == free_mem[t].memtype))
           {
 		  tempMemsize += free_mem[t].memsize;
-	  }else{            
+	  }else{
 		  break;
-	  }      
+	  }
 	}
 	if(free_mem[j].memstart >= 0x10000000) /*HIGH MEM*/
 	  new_interface_mem->map[tmp_index].memtype = GRUB_EFI_LOONGSON_SYSTEM_RAM_HIGH;
@@ -658,11 +668,11 @@ grub_linux_boot (void)
 	  new_interface_mem->map[tmp_index].memtype = GRUB_EFI_LOONGSON_SYSTEM_RAM_LOW;
 	new_interface_mem->map[tmp_index].memstart = free_mem[j].memstart;
 	new_interface_mem->map[tmp_index].memsize = tempMemsize;
-	grub_dprintf("loongson", "map[%d]:type %x, start 0x%llx, end 0x%llx\n",
+	grub_dprintf("loongson", "map[%d]:type %x, start 0x%lx, end 0x%lx\n",
 			tmp_index,
 			new_interface_mem->map[tmp_index].memtype,
-			(_ull)new_interface_mem->map[tmp_index].memstart,
-			(_ull)new_interface_mem->map[tmp_index].memstart+ new_interface_mem->map[tmp_index].memsize
+			new_interface_mem->map[tmp_index].memstart,
+			new_interface_mem->map[tmp_index].memstart+ new_interface_mem->map[tmp_index].memsize
 		    );
 	j = t;
 	tmp_index++;
@@ -676,9 +686,8 @@ grub_linux_boot (void)
 
       new_interface_mem->mapcount = tmp_index;
       new_interface_mem->header.checksum = 0;
-      //grub_printf("%s-%d mapcount %d\n", __func__, __LINE__, tmp_index);
 
-      checksum = grub_efi_loongson_grub_calculatechecksum8((grub_uint8_t *)new_interface_mem, new_interface_mem->header.length);
+      checksum = grub_efi_loongson_grub_calculatechecksum8((const grub_uint8_t *) new_interface_mem, new_interface_mem->header.length);
       new_interface_mem->header.checksum = checksum;
     }
   }
@@ -743,10 +752,10 @@ grub_linux_load64 (grub_elf_t elf, const char *filename)
 
   /* Linux's entry point incorrectly contains a virtual address.  */
   entry_addr = elf->ehdr.ehdr64.e_entry;
-  grub_dprintf("loongson", "entry address = 0x%llx\n", (_ull)entry_addr);
+  grub_dprintf("loongson", "entry address = %p\n", (void *) entry_addr);
 
   linux_size = grub_elf64_size (elf, &base, 0);
-  grub_dprintf("loongson", "base = 0x%llx\n", (_ull)base);
+  grub_dprintf("loongson", "base = %p\n", (void *) base);
 
   if (linux_size == 0)
     return grub_errno;
@@ -765,11 +774,7 @@ grub_linux_load64 (grub_elf_t elf, const char *filename)
     if (err)
       return err;
     playground = get_virtual_current_address (ch);
-    //playground = 0xffffffff81ee0000; //���ں�ֱ��load��elfͷָ���ڴ棬����grub����Ŀռ�
-    //playground = 0xffffffff80200000;
   }
-
-  grub_printf("playground:0x%llx\n", (_ull)playground);
 
   /* Now load the segments into the area we claimed.  */
   return grub_elf64_load (elf, filename, playground - base, GRUB_ELF_LOAD_FLAGS_NONE, 0, 0);
@@ -790,11 +795,11 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
   if (ventoy_linux_argc)
-  {
-      ventoy_bootopt_hook(argc, argv);
+    {
+      ventoy_bootopt_hook (argc, argv);
       argc = ventoy_linux_argc;
       argv = ventoy_linux_args;
-  }
+    }
 
   elf = grub_elf_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
   if (! elf)
@@ -844,17 +849,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   if (err)
     return err;
 
-  {
-    grub_relocator_chunk_t ch;
-    err = grub_relocator_alloc_chunk_align (relocator, &ch,
-					    0, (0xffffffff - size) + 1,
-					    size, 8,
-					    GRUB_RELOCATOR_PREFERENCE_HIGH, 0);
-    if (err)
-      return err;
-    linux_args_addr = get_virtual_current_address (ch);
-  }
-
+  linux_args_addr = (void *)0xffffffff8efff000;
   linux_argv = (grub_uint32_t *) linux_args_addr;
   linux_args = (char *) (linux_argv + (linux_argc + 1 + 2));
 
@@ -912,7 +907,7 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
 {
   grub_size_t size = 0;
   void *initrd_dest;
-  grub_err_t err;
+  void *initrd_page_base = NULL;
   struct grub_linux_initrd_context initrd_ctx = { 0, 0, 0 };
 
   if (argc == 0)
@@ -929,19 +924,13 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
 
   size = grub_get_initrd_size (&initrd_ctx);
 
-  {
-    grub_relocator_chunk_t ch;
-    err = grub_relocator_alloc_chunk_align (relocator, &ch,
-					    0, (0xffffffff - size) + 1,
-					    size, 0x10000,
-					    GRUB_RELOCATOR_PREFERENCE_HIGH, 0);
+  initrd_page_base = grub_efi_allocate_any_pages((size + 0x10000) >> 12);
+  if (!initrd_page_base)
+    goto fail;
 
-    if (err)
-      goto fail;
-    initrd_dest = get_virtual_current_address (ch);
-  }
+  initrd_dest = (void *)ALIGN_UP((grub_size_t)initrd_page_base, 0x10000);
 
-  if (grub_initrd_load (&initrd_ctx, argv, initrd_dest))
+  if (grub_initrd_load (&initrd_ctx, initrd_dest))
     goto fail;
 
   grub_snprintf ((char *) linux_args_addr + rd_addr_arg_off,
@@ -968,51 +957,36 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
 
 static grub_err_t
 ventoy_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
-		 int argc, char *argv[])
+                   int argc, char *argv[])
 {
-    int i;
-    const char *file;
-    char buf[64];
+  int i;
 
-    if (ventoy_debug) grub_printf("ventoy_cmd_initrd %d\n", ventoy_linux_argc);
+  if (ventoy_debug)
+    grub_printf ("ventoy_cmd_initrd %d\n", ventoy_linux_argc);
 
-    if (ventoy_linux_argc == 0)
+  if (ventoy_linux_argc == 0)
+    return grub_cmd_initrd (cmd, argc, argv);
+
+  ventoy_extra_initrd_add_base ();
+
+  for (i = 0; i < argc; i++)
+    ventoy_extra_initrd_add (argv[i]);
+
+  ventoy_initrd_called = 1;
+
+  if (ventoy_debug)
     {
-        return grub_cmd_initrd(cmd, argc, argv);        
+      grub_printf ("========== initrd list ==========\n");
+      for (i = 0; i < ventoy_extra_initrd_num; i++)
+        grub_printf ("%s\n", ventoy_extra_initrd_list[i]);
+      grub_printf ("=================================\n");
     }
 
-    grub_snprintf(buf, sizeof(buf), "mem:%s:size:%s", grub_env_get("ventoy_cpio_addr"), grub_env_get("ventoy_cpio_size"));
-
-    if (ventoy_debug) grub_printf("membuf=%s\n", buf);
-
-    ventoy_extra_initrd_list[ventoy_extra_initrd_num++] = grub_strdup(buf);
-
-    file = grub_env_get("vtoy_img_part_file");
-    if (file)
-    {
-        ventoy_extra_initrd_list[ventoy_extra_initrd_num++] = grub_strdup(file);
-    }
-
-    for (i = 0; i < argc; i++)
-    {
-        ventoy_extra_initrd_list[ventoy_extra_initrd_num++] = grub_strdup(argv[i]);
-    }
-
-    ventoy_initrd_called = 1;
-
-    if (ventoy_debug)
-    {
-        grub_printf("========== initrd list ==========\n");
-        for (i = 0; i < ventoy_extra_initrd_num; i++)
-        {
-            grub_printf("%s\n", ventoy_extra_initrd_list[i]);
-        }
-        grub_printf("=================================\n");
-    }
-    
-    return grub_cmd_initrd(cmd, ventoy_extra_initrd_num, ventoy_extra_initrd_list);
+  grub_dprintf ("linux", "Ventoy initrd command injects %d initrd components\n",
+                ventoy_extra_initrd_num);
+  return grub_cmd_initrd (cmd, ventoy_extra_initrd_num, ventoy_extra_initrd_list);
 }
-         
+
 static grub_command_t cmd_linux, cmd_initrd;
 static grub_command_t cmd_set_bootopt, cmd_unset_bootopt, cmd_extra_initrd_append, cmd_extra_initrd_reset;
 
@@ -1022,15 +996,15 @@ GRUB_MOD_INIT(linux)
 				     0, N_("Load Linux."));
   cmd_initrd = grub_register_command ("initrd", ventoy_cmd_initrd,
 				      0, N_("Load initrd."));
-
-  cmd_set_bootopt = grub_register_command ("vt_set_boot_opt", grub_cmd_set_boot_opt, 0, N_("set ext boot opt"));
-  cmd_unset_bootopt = grub_register_command ("vt_unset_boot_opt", grub_cmd_unset_boot_opt, 0, N_("unset ext boot opt"));
-  
-  cmd_extra_initrd_append = grub_register_command ("vt_img_extra_initrd_append", grub_cmd_extra_initrd_append, 0, N_(""));
-  cmd_extra_initrd_reset = grub_register_command ("vt_img_extra_initrd_reset", grub_cmd_extra_initrd_reset, 0, N_(""));
-
-  ventoy_linux_args = grub_zalloc(sizeof(char *) * LINUX_MAX_ARGC);
-
+  cmd_set_bootopt = grub_register_command ("vt_set_boot_opt", grub_cmd_set_boot_opt,
+					   0, N_("set ext boot opt"));
+  cmd_unset_bootopt = grub_register_command ("vt_unset_boot_opt", grub_cmd_unset_boot_opt,
+					     0, N_("unset ext boot opt"));
+  cmd_extra_initrd_append = grub_register_command ("vt_img_extra_initrd_append", grub_cmd_extra_initrd_append,
+						   0, N_(""));
+  cmd_extra_initrd_reset = grub_register_command ("vt_img_extra_initrd_reset", grub_cmd_extra_initrd_reset,
+						  0, N_(""));
+  ventoy_linux_args = grub_zalloc (sizeof (char *) * LINUX_MAX_ARGC);
   my_mod = mod;
 }
 
@@ -1038,4 +1012,10 @@ GRUB_MOD_FINI(linux)
 {
   grub_unregister_command (cmd_linux);
   grub_unregister_command (cmd_initrd);
+  grub_unregister_command (cmd_set_bootopt);
+  grub_unregister_command (cmd_unset_bootopt);
+  grub_unregister_command (cmd_extra_initrd_append);
+  grub_unregister_command (cmd_extra_initrd_reset);
+  grub_free (ventoy_linux_args);
+  ventoy_linux_args = NULL;
 }

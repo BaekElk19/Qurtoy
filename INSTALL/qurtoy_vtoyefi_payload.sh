@@ -71,14 +71,6 @@ qurtoy_populate_vtoyefi_payload() {
 
     rm -f "$dst"/grub/i386-pc/*.img
     pack_grub_runtime_data "$dst/grub"
-    rm -rf "$dst/grub/mips64el-efi"
-    rm -f "$dst/EFI/BOOT/BOOTMIPS.EFI"
-    rm -f "$dst/ventoy/ventoy_mips64.cpio"
-
-    if find "$dst" \( -iname '*mips*' -o -path '*/mips64el-efi*' \) | grep -q .; then
-        echo "ERROR: generated VTOYEFI payload still contains MIPS files." >&2
-        exit 1
-    fi
 
     for file in \
         grub/arm64-efi/normal.mod \
@@ -86,7 +78,10 @@ qurtoy_populate_vtoyefi_payload() {
         ventoy/ventoy_arm64.cpio \
         grub/loongarch64-efi/normal.mod \
         EFI/BOOT/BOOTLOONGARCH64.EFI \
-        ventoy/ventoy_loongarch64.cpio
+        ventoy/ventoy_loongarch64.cpio \
+        grub/mips64el-efi/normal.mod \
+        EFI/BOOT/BOOTMIPS.EFI \
+        ventoy/ventoy_mips64.cpio
     do
         if ! [ -e "$dst/$file" ]; then
             echo "ERROR: generated VTOYEFI payload missing multi-arch file: $file" >&2
