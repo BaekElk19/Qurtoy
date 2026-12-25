@@ -1,0 +1,25 @@
+{
+  "built": {
+    "tool/vtoytool/00/vtoytool_32": "41aafcab25c8c2b62462df0c6b2fc801a4012cc92a7bb9cd74190ac603096c31",
+    "tool/vtoytool/00/vtoytool_64": "32b8af5591bb41003a9debeda4202916292b8bcea06c903948393902760c4a46",
+    "tool/vtoytool/00/vtoytool_aa64": "a6a908aa9f456dd56fe551dd01ba16cf421b4b97683fb5356596f081dfcabde2",
+    "tool/vtoytool/00/vtoytool_l64": "675bbb201d1673a4b686b666f102d5e041b6b50f11cb6bbee21c5f51ef2b8037",
+    "tool/vtoytool/00/vtoytool_m64e": "50cc72f179222b91cfea9469da10f0d97cff222b11fa6e52e316933b1d5d082b",
+    "ventoy/iso9660_aa64.efi": "27a28d77cac609d37b6d109d479d4d65fbea7634796f6a209a2faf8799d9e0bf",
+    "ventoy/ventoy.cpio": "5d2a67e50ce054e9c58100bad1d256141963f02be3d8ceb2cd34d430f40c6092",
+    "ventoy/ventoy_aa64.efi": "50134317ffab13f31ab2ab67640753bea5d6940f49d6a1f91f9509b5ba5fc267",
+    "ventoy/ventoy_arm64.cpio": "bf91da2768840e97d8435c3e25ffd11a9aa38e391c9e63b5347d7a1b79b7227b",
+    "ventoy/ventoy_ia32.efi": "fdfa7eef013141894dbf7fd00dc238615007bec0b39c69d8d7824214ed0bd809",
+    "ventoy/ventoy_loongarch64.cpio": "356149f134547eea94cb796ee75fe63504c6d638b7be9c19fa45c4da1aaf72bf",
+    "ventoy/ventoy_loongarch64.efi": "e4dc1d1b4f8a1ba8195f506cc5e4f5c241424ce71d18289ecd4f77ad3cd4e4c6",
+    "ventoy/ventoy_mips64.cpio": "27f352781392b2cbb70071d88f3c040662553150cded770d67216aa784a781be",
+    "ventoy/ventoy_x64.efi": "665befd29581e3a281f1ed7b8c37e13cdea8388083b6c08a86090deae0c1f4ab",
+    "ventoy/ventoy_x86.cpio": "9c0f6d1f3b747cc4cf1aba72de9508952fa54a460eceef8717e8bca47acd8e5f",
+    "ventoy/vtloopex.cpio": "09a1983b0e91f8c4139f2e95142fd8045da12b1f975fa0bd0fe39d0939927a4d",
+    "ventoy/vtoyutil_aa64.efi": "c7179339cdf9b1a24c93d6a2276b82bd3202f2c6cb21908ebbe815093accf343",
+    "ventoy/vtoyutil_ia32.efi": "fad62d5e63df02931c0223ac125cc0cecca057a4955d8fa8ee06ecc9ec2e1ead",
+    "ventoy/vtoyutil_loongarch64.efi": "96ee9281e43e647dcf7db6f42f1bdd248ec6531c1775db262dd41f1829cd12cc",
+    "ventoy/vtoyutil_x64.efi": "5239318fea867fe6b9e037963e0acd8c9bab5dd61d18a225d075ddd323abafa6"
+  },
+  "source": "f6a33443c9afe77042199287218e1d2f671ede60c1840289b7468b958b94861c"
+}

@@ -24,7 +24,9 @@
 #define IS_DIGIT(x) ((x) >= '0' && (x) <= '9')
 
 #ifndef USE_DIET_C
-#ifndef __mips__
+#ifdef __mips__
+#include <stdint.h>
+#else
 typedef unsigned long long uint64_t;
 #endif
 typedef unsigned int    uint32_t;

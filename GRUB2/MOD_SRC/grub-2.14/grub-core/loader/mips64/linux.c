@@ -693,15 +693,14 @@ grub_linux_boot (void)
   }
 
   state.jumpreg = 1;
-  grub_relocator64_boot (relocator, state);
-
-  return GRUB_ERR_NONE;
+  return grub_relocator64_boot (relocator, state);
 }
 
 static grub_err_t
 grub_linux_unload (void)
 {
   grub_relocator_unload (relocator);
+  relocator = NULL;
   grub_dl_unref (my_mod);
 
   loaded = 0;
@@ -720,10 +719,24 @@ grub_linux_load32 (grub_elf_t elf, const char *filename)
   entry_addr = elf->ehdr.ehdr32.e_entry;
 
   linux_size = grub_elf32_size (elf, &base, 0);
+  if (linux_size)
+    {
+      Elf32_Phdr *ph;
+      FOR_ELF32_PHDRS (elf, ph)
+        if (ph->p_type == PT_LOAD)
+          grub_dprintf ("loongson", "ELF32 PT_LOAD pa=%llx filesz=%llx memsz=%llx\n",
+                        (unsigned long long) ph->p_paddr, (unsigned long long) ph->p_filesz,
+                        (unsigned long long) ph->p_memsz);
+    }
   if (linux_size == 0)
     return grub_errno;
   target_addr = base;
-  linux_size = ALIGN_UP (base + linux_size - base, 8);
+  if (linux_size > ~(grub_size_t) 0 - 7)
+    return grub_error (GRUB_ERR_BAD_OS, "MIPS64 kernel span overflow");
+  linux_size = ALIGN_UP (linux_size, 8);
+  grub_dprintf ("loongson", "kernel base=%llx target=%llx span=%llx\n",
+                (unsigned long long) base, (unsigned long long) grub_vtop ((void *) target_addr),
+                (unsigned long long) linux_size);
 
   relocator = grub_relocator_new ();
   if (!relocator)
@@ -755,12 +768,26 @@ grub_linux_load64 (grub_elf_t elf, const char *filename)
   grub_dprintf("loongson", "entry address = %p\n", (void *) entry_addr);
 
   linux_size = grub_elf64_size (elf, &base, 0);
+  if (linux_size)
+    {
+      Elf64_Phdr *ph;
+      FOR_ELF64_PHDRS (elf, ph)
+        if (ph->p_type == PT_LOAD)
+          grub_dprintf ("loongson", "ELF64 PT_LOAD pa=%llx filesz=%llx memsz=%llx\n",
+                        (unsigned long long) ph->p_paddr, (unsigned long long) ph->p_filesz,
+                        (unsigned long long) ph->p_memsz);
+    }
   grub_dprintf("loongson", "base = %p\n", (void *) base);
 
   if (linux_size == 0)
     return grub_errno;
   target_addr = base;
-  linux_size = ALIGN_UP (base + linux_size - base, 8);
+  if (linux_size > ~(grub_size_t) 0 - 7)
+    return grub_error (GRUB_ERR_BAD_OS, "MIPS64 kernel span overflow");
+  linux_size = ALIGN_UP (linux_size, 8);
+  grub_dprintf ("loongson", "kernel base=%llx target=%llx span=%llx\n",
+                (unsigned long long) base, (unsigned long long) grub_vtop ((void *) target_addr),
+                (unsigned long long) linux_size);
 
   relocator = grub_relocator_new ();
   if (!relocator)
@@ -847,7 +874,11 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   grub_elf_close (elf);
 
   if (err)
-    return err;
+    {
+      grub_relocator_unload (relocator);
+      relocator = NULL;
+      return err;
+    }
 
   linux_args_addr = (void *)0xffffffff8efff000;
   linux_argv = (grub_uint32_t *) linux_args_addr;

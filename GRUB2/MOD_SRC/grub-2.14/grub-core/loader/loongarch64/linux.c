@@ -41,7 +41,6 @@ static struct linux_loongarch64_kernel_params kernel_params;
 static grub_addr_t phys_addr;
 static grub_dl_t my_mod;
 static int loaded;
-static int is_bpi_boot;
 static int grub_loongarch_linux_type = GRUB_LOONGARCH_LINUX_BAD;
 struct efi_initrd *initrd_tbl;
 
@@ -513,11 +512,11 @@ grub_linux_unload (void)
   }
 
   if (grub_loongarch_linux_type == GRUB_LOONGARCH_LINUX_ELF) {
-      grub_free (kernel_params.linux_args);
-      kernel_params.linux_args = 0;
       grub_linux_loongarch_elf_relocator_unload ();
   }
 
+  grub_free (kernel_params.linux_args);
+  grub_memset (&kernel_params, 0, sizeof (kernel_params));
   grub_dl_unref (my_mod);
   loaded = 0;
   grub_loongarch_linux_type = GRUB_LOONGARCH_LINUX_BAD;
@@ -692,12 +691,9 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 
   grub_memcpy (kernel_params.linux_args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
 
-  if (grub_linux_loongarch_elf_get_boot_params (&boot_params) == 1)
-    is_bpi_boot = 1;
-  else
-    is_bpi_boot = 0;
-
-  if (is_bpi_boot == 0)
+  /* PE load options always use a single command line, even on BPI firmware. */
+  if (grub_loongarch_linux_type != GRUB_LOONGARCH_LINUX_ELF ||
+      !grub_linux_loongarch_elf_get_boot_params (&boot_params))
     {
       err = grub_create_loader_cmdline (argc, argv,
 					(char*) ((grub_addr_t) kernel_params.linux_args + sizeof (LINUX_IMAGE) - 1),
@@ -739,7 +735,10 @@ fail:
     }
 
   if (kernel_params.linux_args && !loaded)
-    grub_free (kernel_params.linux_args);
+    {
+      grub_free (kernel_params.linux_args);
+      kernel_params.linux_args = NULL;
+    }
 
   if (grub_loongarch_linux_type == GRUB_LOONGARCH_LINUX_EFI) {
       if (kernel_params.kernel_addr && !loaded)
@@ -777,9 +776,15 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
   initrd_size = grub_get_initrd_size (&initrd_ctx);
   grub_dprintf ("linux", "Loading initrd\n");
 
-  initrd_mem = grub_linux_loongarch_alloc_initrd_mem_align (initrd_size, 0x10000, &err);
-  if (err)
-    goto fail;
+  /* The PE loader owns EFI pages. Only ELF loading creates a relocator. */
+  if (grub_loongarch_linux_type == GRUB_LOONGARCH_LINUX_EFI)
+    initrd_mem = grub_efi_allocate_any_pages (GRUB_EFI_BYTES_TO_PAGES (initrd_size));
+  else
+    {
+      initrd_mem = grub_linux_loongarch_alloc_initrd_mem_align (initrd_size, 0x10000, &err);
+      if (err)
+        goto fail;
+    }
 
   if (!initrd_mem)
     {
@@ -788,7 +793,15 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
     }
 
   if (grub_initrd_load (&initrd_ctx, initrd_mem))
-    goto fail;
+    {
+      if (grub_loongarch_linux_type == GRUB_LOONGARCH_LINUX_EFI)
+        grub_efi_free_pages ((grub_addr_t) initrd_mem, GRUB_EFI_BYTES_TO_PAGES (initrd_size));
+      goto fail;
+    }
+
+  if (grub_loongarch_linux_type == GRUB_LOONGARCH_LINUX_EFI && kernel_params.ramdisk_addr)
+    grub_efi_free_pages (kernel_params.ramdisk_addr,
+                         GRUB_EFI_BYTES_TO_PAGES (kernel_params.ramdisk_size));
 
   /* save ramdisk addr and size */
   kernel_params.ramdisk_addr = (grub_addr_t) initrd_mem;

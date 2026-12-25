@@ -18,15 +18,13 @@ export PATH=$PATH:/opt/gcc-linaro-7.4.1-2019.02-x86_64_aarch64-linux-gnu/bin:/op
 
 cilog "build grub2 ..."
 cd $VTOY_PATH/GRUB2
-sh buildgrub.sh >> $LOG 2>&1 || exit 1
+bash buildgrub.sh >> $LOG 2>&1 || exit 1
 
 cilog "build ipxe ..."
 cd $VTOY_PATH/IPXE
 sh buildipxe.sh >> $LOG 2>&1 || exit 1
 
-cilog "build edk2 ..."
-cd $VTOY_PATH/EDK2
-sh buildedk.sh >> $LOG 2>&1 || exit 1
+# ventoy_pack.sh builds EFI and all Linux helpers together.
 
 
 
@@ -34,9 +32,6 @@ sh buildedk.sh >> $LOG 2>&1 || exit 1
 # We almost rarely modifiy these code, so no need to build them everytime
 # If you want to rebuild them, just uncomment them.
 #
-
-#cd $VTOY_PATH/VtoyTool
-#sh build.sh || exit 1
 
 #cd $VTOY_PATH/vtoycli/fat_io_lib
 #sh buildlib.sh
@@ -74,6 +69,6 @@ cd $VTOY_PATH/INSTALL
 Ver=$(get_ventoy_version_from_cfg ./grub/grub.cfg)
 
 cilog "packing ventoy-$Ver ..."
-sh ventoy_pack.sh $1 >> $LOG 2>&1 || exit 1
+bash ventoy_pack.sh $1 >> $LOG 2>&1 || exit 1
 
 echo -e '\n============== SUCCESS ==================\n'

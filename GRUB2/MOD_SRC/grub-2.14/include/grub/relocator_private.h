@@ -104,6 +104,11 @@ struct grub_relocator_mmap_event
 /* Return 0 on failure, 1 on success. The failure here
    can be very time-expensive, so please make sure fill events is accurate.  */
 #if GRUB_RELOCATOR_HAVE_FIRMWARE_REQUESTS
+#if defined (__mips__) && (_MIPS_SIM == _ABI64) && defined (GRUB_MACHINE_EFI)
+void grub_loongson_relocator_begin (void);
+void grub_loongson_relocator_flush (void);
+void grub_loongson_relocator_report (void);
+#endif
 int grub_relocator_firmware_alloc_region (grub_phys_addr_t start,
 					  grub_size_t size);
 unsigned grub_relocator_firmware_fill_events (struct grub_relocator_mmap_event *events);

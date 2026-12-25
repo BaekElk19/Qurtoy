@@ -22,40 +22,6 @@ normalize_text_file ./tool/ventoy_lib.sh
 . ./tool/ventoy_lib.sh
 . ./qurtoy_vtoyefi_payload.sh
 
-refresh_runtime_payloads() {
-    local img_dir="$BASE_DIR/../IMG"
-    local source_iso=${QURTOY_LOONGARCH64_ISO:-/media/qur/Ventoy/loongarch64.iso}
-
-    if ! [ -f "$source_iso" ]; then
-        echo "WARNING: missing LoongArch64 source ISO: $source_iso" >&2
-        echo "WARNING: reusing existing INSTALL/ventoy LoongArch64 runtime payload." >&2
-        if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-            sudo -n -u "$SUDO_USER" env QURTOY_SKIP_LOONGARCH64_REFRESH=1 \
-                bash -c 'cd "$1" && bash ./mkcpio.sh && bash ./mkloopex.sh' _ "$img_dir"
-        else
-            (
-                cd "$img_dir"
-                QURTOY_SKIP_LOONGARCH64_REFRESH=1 bash ./mkcpio.sh
-                bash ./mkloopex.sh
-            )
-        fi
-        return
-    fi
-
-    if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-        sudo -n -u "$SUDO_USER" env \
-            QURTOY_LOONGARCH64_ISO="$source_iso" \
-            bash -c 'cd "$1" && bash ./mkcpio.sh && bash ./mkloopex.sh' _ "$img_dir"
-    else
-        (
-            cd "$img_dir"
-            export QURTOY_LOONGARCH64_ISO="$source_iso"
-            bash ./mkcpio.sh
-            bash ./mkloopex.sh
-        )
-    fi
-}
-
 publish_install_materials() {
     mkdir -p "$BASE_DIR/boot" "$BASE_DIR/ventoy"
 
@@ -89,7 +55,7 @@ for required in ./grub/grub.cfg ./EFI/BOOT ./ventoy ./tool/i386/vtoycli ./tool/x
     fi
 done
 
-refresh_runtime_payloads
+bash ../scripts/build-runtime.sh
 
 LOOP=$(losetup -f)
 
@@ -135,6 +101,7 @@ rm -f "$VENTOY_OUT_DIR/ventoy.disk.img" "$VENTOY_OUT_DIR/ventoy.disk.img.xz"
 dd status=none if="$LOOP" of="$VENTOY_OUT_DIR/ventoy.disk.img" bs=512 count=$VENTOY_SECTOR_NUM skip=$part2_start_sector
 xz --check=crc32 -f "$VENTOY_OUT_DIR/ventoy.disk.img"
 
+python3 ../scripts/check-runtime.py "$VENTOY_OUT_DIR/ventoy.disk.img.xz"
 publish_install_materials
 
 bash ./tool/qurtoy_materials_manifest.sh generate "$BASE_DIR" "$OUT_DIR"

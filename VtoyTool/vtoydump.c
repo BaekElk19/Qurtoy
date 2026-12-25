@@ -495,9 +495,16 @@ static int vtoy_check_device(ventoy_os_param *param, const char *device)
     }
 }
 
+/* sysfs reports 512-byte sectors, including on 4Kn media. */
+static int valid_vtoyefi_size(unsigned long long sectors)
+{
+    return sectors == 131072 || sectors == 65536 || sectors == 8192;
+}
+
 static int vtoy_print_os_param(ventoy_os_param *param, char *diskname)
 {
-    int fd, size;
+    int fd;
+    unsigned long long size;
     int cnt = 0;
     char *path = param->vtoy_img_path;
     const char *fs;
@@ -546,12 +553,12 @@ static int vtoy_print_os_param(ventoy_os_param *param, char *diskname)
             fd = open(diskpath, O_RDONLY | O_BINARY);
             if (fd >= 0)
             {
-                read(fd, sizebuf, sizeof(sizebuf));
-                size = (int)strtoull(sizebuf, NULL, 10);
+                ssize_t len = read(fd, sizebuf, sizeof(sizebuf) - 1);
+                size = len > 0 ? strtoull(sizebuf, NULL, 10) : 0;
                 close(fd);
-                if ((size != (128 * 1024)) && (size != (64 * 1024)) && (size != (8 * 1024)))
+                if (!valid_vtoyefi_size(size))
                 {
-                    debug("sizebuf=<%s> size=%d\n", sizebuf, size);
+                    debug("sizebuf=<%s> size=%llu\n", sizebuf, size);
                     return 1;
                 }
             }

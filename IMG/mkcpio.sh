@@ -1,8 +1,23 @@
 #!/bin/bash
 
-set -e
+set -eo pipefail
+cd "$(dirname "$0")"
 
-VENTOY_PATH=$PWD/../
+VENTOY_PATH=$(cd .. && pwd)
+if [ -n "$1" ]; then
+    tools="$1/tools"
+    mkdir "$tools"
+else
+    tools=$(mktemp -d)
+    trap 'rm -rf -- "$tools"' EXIT
+fi
+bash "$VENTOY_PATH/VtoyTool/build.sh" "$tools"
+install_tools() {
+    mkdir -p tool/vtoytool/00
+    for suffix in "$@"; do
+        install -m 0755 "$tools/vtoytool_$suffix" tool/vtoytool/00/
+    done
+}
 
 
 if [ -d cpio_tmp ]; then
@@ -11,10 +26,10 @@ fi
 
 
 ############### cpio ############
-chmod -R 777 cpio
 rm -f ventoy.cpio ventoy_x86.cpio ventoy_arm64.cpio ventoy_mips64.cpio ventoy_loongarch64.cpio
 
-cp -a cpio	cpio_tmp
+cp -a cpio cpio_tmp
+chmod -R u+rwX,go+rX,a+x cpio_tmp
 
 cd cpio_tmp
 rm -f init
@@ -44,8 +59,8 @@ rm -rf cpio_tmp
 
 
 ########## cpio_x86 ##############
-chmod -R 777 cpio_x86
-cp -a cpio_x86	cpio_tmp
+cp -a cpio_x86 cpio_tmp
+chmod -R u+rwX,go+rX,a+x cpio_tmp
 
 cd cpio_tmp/ventoy
 
@@ -55,9 +70,7 @@ cp -a $VENTOY_PATH/SQUASHFS/unsquashfs_32 tool/
 cp -a $VENTOY_PATH/SQUASHFS/unsquashfs_64 tool/
 cp -a $VENTOY_PATH/FUSEISO/vtoy_fuse_iso_32 tool/
 cp -a $VENTOY_PATH/FUSEISO/vtoy_fuse_iso_64 tool/
-cp -a $VENTOY_PATH/VtoyTool/vtoytool tool/
-rm -f tool/vtoytool/00/vtoytool_aa64
-rm -f tool/vtoytool/00/vtoytool_m64e
+install_tools 32 64
 cp -a $VENTOY_PATH/VBLADE/vblade-master/vblade_32 tool/
 cp -a $VENTOY_PATH/VBLADE/vblade-master/vblade_64 tool/
 
@@ -70,7 +83,7 @@ cp -a $VENTOY_PATH/ZSTD/zstdcat64  tool/
 cp -a $VENTOY_PATH/cryptsetup/veritysetup32 tool/
 cp -a $VENTOY_PATH/cryptsetup/veritysetup64 tool/
 
-chmod -R 777 ./tool
+chmod -R u+rwX,go+rX,a+x ./tool
 
 find ./tool | cpio  -o -H newc --owner=root:root >tool.cpio
 xz tool.cpio
@@ -84,8 +97,8 @@ rm -rf cpio_tmp
 
 
 ########## cpio_arm64 ##############
-chmod -R 777 cpio_arm64
-cp -a cpio_arm64	cpio_tmp
+cp -a cpio_arm64 cpio_tmp
+chmod -R u+rwX,go+rX,a+x cpio_tmp
 cp -a cpio_x86/ventoy/tool/*.sh cpio_tmp/ventoy/tool/
 
 cd cpio_tmp/ventoy
@@ -93,17 +106,14 @@ cd cpio_tmp/ventoy
 cp -a $VENTOY_PATH/DMSETUP/dmsetupaa64 tool/
 cp -a $VENTOY_PATH/SQUASHFS/unsquashfs_aa64 tool/
 cp -a $VENTOY_PATH/FUSEISO/vtoy_fuse_iso_aa64 tool/
-cp -a $VENTOY_PATH/VtoyTool/vtoytool tool/
-rm -f tool/vtoytool/00/vtoytool_32
-rm -f tool/vtoytool/00/vtoytool_64
-rm -f tool/vtoytool/00/vtoytool_m64e
+install_tools aa64
 cp -a $VENTOY_PATH/VBLADE/vblade-master/vblade_aa64 tool/
 
 cp -a $VENTOY_PATH/LZIP/lunzipaa64 tool/
 
 cp -a $VENTOY_PATH/ZSTD/zstdcataa64  tool/
 
-chmod -R 777 ./tool
+chmod -R u+rwX,go+rX,a+x ./tool
 
 find ./tool | cpio  -o -H newc --owner=root:root >tool.cpio
 xz tool.cpio
@@ -118,8 +128,8 @@ rm -rf cpio_tmp
 
 
 ########## cpio_mips64 ##############
-chmod -R 777 cpio_mips64
-cp -a cpio_mips64	cpio_tmp
+cp -a cpio_mips64 cpio_tmp
+chmod -R u+rwX,go+rX,a+x cpio_tmp
 cp -a cpio_x86/ventoy/tool/*.sh cpio_tmp/ventoy/tool/
 
 cd cpio_tmp/ventoy
@@ -127,15 +137,12 @@ cd cpio_tmp/ventoy
 cp -a $VENTOY_PATH/DMSETUP/dmsetupm64e tool/
 # cp -a $VENTOY_PATH/SQUASHFS/unsquashfs_m64e tool/
 # cp -a $VENTOY_PATH/FUSEISO/vtoy_fuse_iso_m64e tool/
-cp -a $VENTOY_PATH/VtoyTool/vtoytool tool/
-rm -f tool/vtoytool/00/vtoytool_32
-rm -f tool/vtoytool/00/vtoytool_64
-rm -f tool/vtoytool/00/vtoytool_aa64
+install_tools m64e
 # cp -a $VENTOY_PATH/VBLADE/vblade-master/vblade_m64e tool/
 
 # cp -a $VENTOY_PATH/LZIP/lunzipaa64 tool/
 
-chmod -R 777 ./tool
+chmod -R u+rwX,go+rX,a+x ./tool
 
 find ./tool | cpio  -o -H newc --owner=root:root >tool.cpio
 xz tool.cpio
@@ -148,22 +155,13 @@ cd ..
 rm -rf cpio_tmp
 
 ########## cpio_loongarch64 ##############
-if [ "${QURTOY_SKIP_LOONGARCH64_REFRESH:-0}" = "1" ]; then
-    echo "Skip LoongArch64 runtime refresh; reuse existing ventoy_loongarch64.cpio"
-    if [ -f "$VENTOY_PATH/INSTALL/ventoy/ventoy_loongarch64.cpio" ]; then
-        cp -a "$VENTOY_PATH/INSTALL/ventoy/ventoy_loongarch64.cpio" .
-    elif [ -f ventoy_loongarch64.cpio ]; then
-        :
-    else
-        echo "missing reusable ventoy_loongarch64.cpio" >&2
-        exit 1
-    fi
-else
-    bash ./mkloongarch64cpio.sh
-fi
+bash ./mkloongarch64cpio.sh "$tools/vtoytool_l64"
 
-
-
+# Mirror only after building. These paths are not packaging inputs.
+mkdir -p "$VENTOY_PATH/VtoyTool/vtoytool/00"
+for suffix in 32 64 aa64 m64e; do
+    install -m 0755 "$tools/vtoytool_$suffix" "$VENTOY_PATH/VtoyTool/vtoytool/00/"
+done
 
 echo '======== SUCCESS ============='
 

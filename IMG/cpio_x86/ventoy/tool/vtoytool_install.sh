@@ -29,7 +29,14 @@ for app in ar inotifyd; do
 done
 
 
-if $GREP -q aarch64 $VTOY_PATH/ventoy_arch; then
+if $GREP -q loongarch64 $VTOY_PATH/ventoy_arch; then
+    if $VTOY_PATH/tool/vtoytool/00/vtoytool_l64 --install 2>>$VTLOG; then
+        echo "vtoytool_l64 OK" >> $VTLOG
+    else
+        echo "vtoytool_l64 failed" >> $VTLOG
+        exit 1
+    fi
+elif $GREP -q aarch64 $VTOY_PATH/ventoy_arch; then
     for vtdir in $(ls $VTOY_PATH/tool/vtoytool/); do
         echo "try $VTOY_PATH/tool/vtoytool/$vtdir/ ..." >> $VTLOG
         if $VTOY_PATH/tool/vtoytool/$vtdir/vtoytool_aa64 --install 2>>$VTLOG; then

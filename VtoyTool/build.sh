@@ -1,28 +1,20 @@
-#!/bin/bash
-
-rm -f vtoytool/00/*
-
-/opt/diet64/bin/diet -Os gcc -DVTOY_X86_64 -D_FILE_OFFSET_BITS=64  *.c BabyISO/*.c -IBabyISO -Wall -DBUILD_VTOY_TOOL -DUSE_DIET_C  -o  vtoytool_64
-/opt/diet32/bin/diet -Os gcc -DVTOY_I386 -D_FILE_OFFSET_BITS=64 -m32  *.c BabyISO/*.c -IBabyISO -Wall -DBUILD_VTOY_TOOL -DUSE_DIET_C  -o  vtoytool_32
-
-aarch64-buildroot-linux-uclibc-gcc -Os -static -DVTOY_AA64 -D_FILE_OFFSET_BITS=64  *.c BabyISO/*.c -IBabyISO -Wall -DBUILD_VTOY_TOOL  -o  vtoytool_aa64
-
-mips64el-linux-musl-gcc -mips64r2 -mabi=64 -Os -static -DVTOY_MIPS64 -D_FILE_OFFSET_BITS=64  *.c BabyISO/*.c -IBabyISO -Wall -DBUILD_VTOY_TOOL  -o  vtoytool_m64e
-
-#gcc -D_FILE_OFFSET_BITS=64 -static -Wall -DBUILD_VTOY_TOOL  *.c BabyISO/*.c -IBabyISO  -o  vtoytool_64
-#gcc -D_FILE_OFFSET_BITS=64  -Wall -DBUILD_VTOY_TOOL -m32  *.c BabyISO/*.c -IBabyISO  -o  vtoytool_32
-
-if [ -e vtoytool_64 ] && [ -e vtoytool_32 ] && [ -e vtoytool_aa64 ] && [ -e vtoytool_m64e ]; then
-    echo -e '\n############### SUCCESS ###############\n'
-    
-    aarch64-buildroot-linux-uclibc-strip --strip-all vtoytool_aa64
-    mips64el-linux-musl-strip --strip-all vtoytool_m64e
-    mv vtoytool_m64e vtoytool/00/
-    mv vtoytool_aa64 vtoytool/00/
-    mv vtoytool_64 vtoytool/00/
-    mv vtoytool_32 vtoytool/00/
-else
-    echo -e '\n############### FAILED ################\n'
-    exit 1
-fi
-
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+out=${1:-../build/qurtoy-runtime/tools}
+mkdir -p "$out"
+build() {
+    local arch=$1 cc=$2 macro=$3 strip=$4
+    shift 4
+    "$cc" -Os -static -D"$macro" -D_FILE_OFFSET_BITS=64 -DBUILD_VTOY_TOOL \
+        "$@" ./*.c BabyISO/*.c -IBabyISO -o "$out/vtoytool_$arch"
+    "$strip" --strip-all "$out/vtoytool_$arch"
+}
+mips=mips64el-linux-gnuabi64-gcc
+command -v "$mips" >/dev/null || mips+=-12
+build 64 gcc VTOY_X86_64 strip
+build 32 i686-linux-gnu-gcc VTOY_I386 i686-linux-gnu-strip
+build aa64 aarch64-linux-gnu-gcc VTOY_AA64 aarch64-linux-gnu-strip
+build m64e "$mips" VTOY_MIPS64 mips64el-linux-gnuabi64-strip -mips64r2 -mabi=64
+build l64 loongarch64-linux-gnu-gcc VTOY_LOONGARCH64 loongarch64-linux-gnu-strip
+file "$out"/vtoytool_*

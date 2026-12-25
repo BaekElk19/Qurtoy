@@ -1,0 +1,7 @@
+Qurtoy artwork
+
+Qur created the original Qurtoy boot background and wordmark. The updated
+wordmark uses a letter o, and docs/qurtoy-header.png is cropped from that
+background. The application and browser icons use the square Q letterform
+from Qur's original wordmark. See also the historical upstream Ventoy emblem
+attribution in license-logo.txt.

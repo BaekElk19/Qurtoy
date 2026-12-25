@@ -4122,7 +4122,9 @@ int ventoy_get_block_list(grub_file_t file, ventoy_img_chunk_list *chunklist, gr
             grub_file_read(file, NULL, read);
         }
 
-        if (ventoy_fs_udf == fs_type)
+        /* grub_disk_adjust_range already included the partition start.
+           Convert merged 512-byte extents to 2048-byte ISO sectors once. */
+        if (ventoy_fs_udf == fs_type || ventoy_fs_fat == fs_type)
         {
             for (i = 0; i < chunklist->cur_chunk; i++)
             {
@@ -4148,6 +4150,7 @@ int ventoy_get_block_list(grub_file_t file, ventoy_img_chunk_list *chunklist, gr
         (len > 5 && grub_strncasecmp(file->name + len - 5, ".vhdx", 5) == 0) ||
         (len > 5 && grub_strncasecmp(file->name + len - 5, ".vtoy", 5) == 0))
     {
+        sector = 0;
         for (i = 0; i < chunklist->cur_chunk; i++)
         {
             count = chunklist->chunk[i].disk_end_sector + 1 - chunklist->chunk[i].disk_start_sector;

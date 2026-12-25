@@ -70,6 +70,7 @@ static grub_guid_t screen_info_guid = GRUB_EFI_SCREEN_INFO_GUID;
 void grub_linux_loongarch_elf_relocator_unload (void)
 {
   grub_relocator_unload (relocator);
+  relocator = NULL;
 }
 
 static void
@@ -359,6 +360,11 @@ allocate_memmap_and_exit_boot (struct linux_loongarch64_kernel_params *kernel_pa
     goto uninstall_mem_table;
 
   mmap_buf = grub_efi_allocate_any_pages (GRUB_EFI_BYTES_TO_PAGES (mmap_size));
+  if (!mmap_buf)
+    {
+      grub_error (GRUB_ERR_OUT_OF_MEMORY, "cannot allocate EFI memory map");
+      goto uninstall_mem_table;
+    }
   err = grub_efi_finish_boot_services (&mmap_size, mmap_buf, NULL,
                                          &desc_size, &desc_version);
   if (err) {
@@ -493,10 +499,10 @@ failure:
   return grub_error(GRUB_ERR_BAD_OS, "failed to install/update FDT");
 }
 
-static void
+static grub_err_t
 grub_linux_loongarch_elf_make_argv (struct linux_loongarch64_kernel_params *kernel_params)
 {
-  static void* linux_args_addr;
+  void *linux_args_addr;
   int size;
   grub_uint64_t *linux_argv;
   char *args, *p, *linux_args;
@@ -525,6 +531,9 @@ grub_linux_loongarch_elf_make_argv (struct linux_loongarch64_kernel_params *kern
 
   /* alloc memory */
   linux_args_addr = grub_linux_loongarch_alloc_virtual_mem_align (size, 8, &err);
+
+  if (err)
+    return err;
 
   linux_argv = linux_args_addr;
   linux_args = (char *)(linux_argv + (argc + 1 + 3));
@@ -575,8 +584,8 @@ grub_linux_loongarch_elf_make_argv (struct linux_loongarch64_kernel_params *kern
   /* Reserve space for initrd arguments.  */
   *linux_argv = 0;
 
-  grub_free (kernel_params->linux_args);
   kernel_params->linux_argv = (grub_addr_t) linux_args_addr;
+  return GRUB_ERR_NONE;
 }
 
 grub_err_t
@@ -601,14 +610,20 @@ grub_linux_loongarch_elf_linux_boot_image (struct linux_loongarch64_kernel_param
       state.gpr[5] = (grub_uint64_t)kernel_params->linux_args; /* a1 = cmdline */
       state.gpr[6] = (grub_uint64_t)grub_efi_system_table; /* a2 = system_table */
     } else {
+      int argc = kernel_params->linux_argc;
       grub_dprintf("loongson", "BPI boot\n");
-      grub_linux_loongarch_elf_make_argv (kernel_params);
+      err = grub_linux_loongarch_elf_make_argv (kernel_params);
+      if (err)
+        return err;
       state.gpr[4] = kernel_params->linux_argc;   /* a0 = argc */
       state.gpr[5] = kernel_params->linux_argv; /* a1 = args */
       state.gpr[6] = (grub_uint64_t) boot_params; /* a2 = envp */
       err = grub_linux_loongarch_elf_boot_params (boot_params);
       if (err)
-        return err;
+        {
+          kernel_params->linux_argc = argc;
+          return err;
+        }
     }
 
   /* Boot the ELF kernel */
@@ -624,7 +639,10 @@ grub_linux_loongarch_alloc_virtual_mem_addr (grub_addr_t addr,
 {
   relocator = grub_relocator_new ();
   if (!relocator)
-    return NULL;
+    {
+      *err = grub_errno;
+      return NULL;
+    }
 
   grub_relocator_chunk_t ch;
   *err = grub_relocator_alloc_chunk_addr (relocator, &ch,
@@ -646,6 +664,8 @@ grub_linux_loongarch_alloc_virtual_mem_align (grub_size_t size,
 					  0, (0xffffffff - size) + 1,
 					  size, align,
 					  GRUB_RELOCATOR_PREFERENCE_LOW, 0);
+  if (*err)
+    return NULL;
   return get_virtual_current_address (ch);
 }
 
@@ -656,17 +676,25 @@ grub_linux_loongarch_alloc_initrd_mem_align (grub_size_t size,
 {
   grub_relocator_chunk_t ch;
 
+  if (size > 0xf0000000ULL)
+    {
+      *err = grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("initrd exceeds the LoongArch64 boot memory window"));
+      return NULL;
+    }
   /* Firstly try to allocate from memory higher than 256MB */
   *err = grub_relocator_alloc_chunk_align (relocator, &ch,
               0x10000000, (0xffffffff - size) + 1, size, align,
               GRUB_RELOCATOR_PREFERENCE_LOW, 0);
-  if (*err != GRUB_ERR_NONE)
+  if (*err != GRUB_ERR_NONE && size <= 0x10000000)
     {
-      /* Failed, try to allocate in range 0 ~ 256MB */
+      /* Discard the first attempt's error before trying low memory. */
+      grub_errno = GRUB_ERR_NONE;
       *err = grub_relocator_alloc_chunk_align (relocator, &ch,
                   0, (0xfffffff - size) + 1, size, align,
                   GRUB_RELOCATOR_PREFERENCE_HIGH, 0);
     }
+  if (*err)
+    return NULL;
   return get_virtual_current_address (ch);
 }
 
@@ -676,23 +704,23 @@ grub_linux_loongarch_elf_get_boot_params (struct boot_params_interface **boot_pa
   grub_efi_configuration_table_t *tables;
   grub_guid_t bpi_guid = GRUB_EFI_LOONGSON_BPI_TABLE_GUID;
   unsigned int i;
-  int found = 0;
+  *boot_params = NULL;
 
   /* Look for Loongson BPI in UEFI config tables. */
   tables = grub_efi_system_table->configuration_table;
 
   for (i = 0; i < grub_efi_system_table->num_table_entries; i++)
-    if (grub_memcmp (&tables[i].vendor_guid, &bpi_guid, sizeof (bpi_guid)) == 0)
+    if (tables[i].vendor_table
+        && grub_memcmp (&tables[i].vendor_guid, &bpi_guid, sizeof (bpi_guid)) == 0)
       {
-	*boot_params = tables[i].vendor_table;
-	char *p = (char*) &((*boot_params)->signature);
-	if (grub_strncmp (p, "BPI", 3) == 0)
-	  {
-	    found = 1;
-	    break;
-	  }
+        struct boot_params_interface *candidate = tables[i].vendor_table;
+        if (grub_memcmp (&candidate->signature, "BPI", 3) == 0)
+          {
+            *boot_params = candidate;
+            return 1;
+          }
       }
-  return found;
+  return 0;
 }
 
 static grub_uint8_t
@@ -709,45 +737,81 @@ grub_kernel_update_checksum (const grub_uint8_t *buffer, grub_efi_uintn_t length
   return (grub_uint8_t) (0x100 - sum);
 }
 
-static grub_uint32_t
-grub_efi_loongarch64_memmap_sort (struct memmap array[],
-				  grub_uint32_t length,
-				  struct loongsonlist_mem_map* bpmem,
-				  grub_uint32_t index,
-				  grub_uint32_t memtype)
+/* Keep the firmware entries, then merge adjacent EFI ranges by BPI class.
+   A dry run must fit before terminating boot services. */
+static int
+loongarch_append_efi_map (const void *buf, grub_efi_uintn_t bytes,
+                          grub_efi_uintn_t stride, struct loongsonlist_mem_map *bpi,
+                          grub_uint32_t reserved_type, int write_map)
 {
-  grub_uint64_t tempmemsize = 0;
-  grub_uint32_t j = 0;
-  grub_uint32_t t = 0;
+  const grub_uint32_t types[] = { GRUB_ADDRESS_TYPE_SYSRAM, GRUB_ADDRESS_TYPE_ACPI,
+                                  GRUB_ADDRESS_TYPE_NVS, reserved_type };
+  grub_uint32_t group, count = bpi->map_count;
+  grub_efi_uintn_t off;
 
-  for(j = 0; j < length;)
-  {
-    tempmemsize = array[j].mem_size;
-    for(t = j + 1; t < length; t++)
+  if (!bytes || stride < sizeof (grub_efi_memory_descriptor_t) || bytes % stride ||
+      count > GRUB_LOONGSON3_BOOT_MEM_MAP_MAX)
+    return 0;
+  for (group = 0; group < 4; group++)
     {
-      if(array[j].mem_start + tempmemsize == array[t].mem_start)
-      {
-        tempmemsize += array[t].mem_size;
-      }
-      else
-      {
-        break;
-      }
+      grub_uint64_t end = 0;
+      int previous = 0;
+      for (off = 0; off < bytes; off += stride)
+        {
+          const grub_efi_memory_descriptor_t *desc =
+            (const grub_efi_memory_descriptor_t *) ((const char *) buf + off);
+          grub_uint32_t kind;
+          grub_uint64_t start, size;
+
+          switch (desc->type)
+            {
+            case GRUB_EFI_LOADER_CODE:
+            case GRUB_EFI_LOADER_DATA:
+            case GRUB_EFI_BOOT_SERVICES_CODE:
+            case GRUB_EFI_BOOT_SERVICES_DATA:
+            case GRUB_EFI_CONVENTIONAL_MEMORY:
+              kind = 0;
+              break;
+            case GRUB_EFI_ACPI_RECLAIM_MEMORY:
+              kind = 1;
+              break;
+            case GRUB_EFI_ACPI_MEMORY_NVS:
+              kind = 2;
+              break;
+            default:
+              kind = 3;
+              break;
+            }
+          if (kind != group || !desc->num_pages)
+            continue;
+          start = desc->physical_start & GRUB_EFI_MAX_PHY_ADDRESS;
+          if (desc->num_pages > (GRUB_EFI_MAX_PHY_ADDRESS + 1 - start) / GRUB_EFI_PAGE_SIZE)
+            return 0;
+          size = desc->num_pages * GRUB_EFI_PAGE_SIZE;
+          if (previous && start == end)
+            {
+              if (write_map)
+                bpi->map[count - 1].mem_size += size;
+            }
+          else
+            {
+              if (count == GRUB_LOONGSON3_BOOT_MEM_MAP_MAX)
+                return 0;
+              if (write_map)
+                {
+                  bpi->map[count].mem_type = types[group];
+                  bpi->map[count].mem_start = start;
+                  bpi->map[count].mem_size = size;
+                }
+              count++;
+            }
+          previous = 1;
+          end = start + size;
+        }
     }
-    bpmem->map[index].mem_type = memtype;
-    bpmem->map[index].mem_start = array[j].mem_start;
-    bpmem->map[index].mem_size = tempmemsize;
-    grub_printf("map[%d]:type %"PRIuGRUB_UINT32_T", start 0x%"
-		PRIxGRUB_UINT64_T", end 0x%"PRIxGRUB_UINT64_T"\n",
-		index,
-		bpmem->map[index].mem_type,
-		bpmem->map[index].mem_start,
-		bpmem->map[index].mem_start+ bpmem->map[index].mem_size
-	       );
-    j = t;
-    index++;
-  }
-  return index;
+  if (write_map)
+    bpi->map_count = count;
+  return 1;
 }
 
 grub_err_t
@@ -758,27 +822,10 @@ grub_linux_loongarch_elf_boot_params (struct boot_params_interface *boot_params)
 
   struct loongsonlist_mem_map *loongson_mem_map = NULL;
   struct _extention_list_hdr * listpointer = NULL;
-  grub_uint32_t tmp_index = 0;
-  grub_efi_memory_descriptor_t * lsdesc = NULL;
-
-  grub_uint32_t free_index = 0;
-  grub_uint32_t reserve_index = 0;
-  grub_uint32_t acpi_table_index = 0;
-  grub_uint32_t acpi_nvs_index = 0;
-
-  grub_efi_uintn_t mmap_size;
-  grub_efi_uintn_t desc_size;
+  grub_efi_uintn_t mmap_size, desc_size, used;
   grub_efi_memory_descriptor_t *mmap_buf;
-
-  struct memmap reserve_mem[GRUB_LOONGSON3_BOOT_MEM_MAP_MAX];
-  struct memmap free_mem[GRUB_LOONGSON3_BOOT_MEM_MAP_MAX];
-  struct memmap acpi_table_mem[GRUB_LOONGSON3_BOOT_MEM_MAP_MAX];
-  struct memmap acpi_nvs_mem[GRUB_LOONGSON3_BOOT_MEM_MAP_MAX];
-
-  grub_memset (reserve_mem, 0, sizeof(struct memmap) * GRUB_LOONGSON3_BOOT_MEM_MAP_MAX);
-  grub_memset (free_mem, 0, sizeof(struct memmap) * GRUB_LOONGSON3_BOOT_MEM_MAP_MAX);
-  grub_memset (acpi_table_mem, 0, sizeof(struct memmap) * GRUB_LOONGSON3_BOOT_MEM_MAP_MAX);
-  grub_memset (acpi_nvs_mem, 0, sizeof(struct memmap) * GRUB_LOONGSON3_BOOT_MEM_MAP_MAX);
+  grub_uint64_t loongarch_addr;
+  grub_uint32_t reserved_type = GRUB_ADDRESS_TYPE_RESERVED;
 
   /* Check extlist headers */
   listpointer = boot_params->extlist;
@@ -792,6 +839,9 @@ grub_linux_loongarch_elf_boot_params (struct boot_params_interface *boot_params)
         }
     }
 
+  if (!loongson_mem_map || loongson_mem_map->map_count > GRUB_LOONGSON3_BOOT_MEM_MAP_MAX)
+    return grub_error (GRUB_ERR_BAD_OS, "missing LoongArch BPI memory table");
+
   mmap_size = grub_efi_find_mmap_size ();
   if (! mmap_size)
     return grub_errno;
@@ -799,92 +849,26 @@ grub_linux_loongarch_elf_boot_params (struct boot_params_interface *boot_params)
   if (! mmap_buf)
     return grub_error (GRUB_ERR_IO, "cannot allocate memory map");
 
-  err = grub_efi_finish_boot_services (&mmap_size, mmap_buf, NULL,
-				       &desc_size, NULL);
+  asm volatile ("csrrd %0, 0x181" : "=r" (loongarch_addr));
+  if ((loongarch_addr & 0xff00000000000000) != 0x9000000000000000)
+    reserved_type++;
+  used = mmap_size;
+  if (grub_efi_get_memory_map (&used, mmap_buf, NULL, &desc_size, NULL) <= 0 ||
+      !loongarch_append_efi_map (mmap_buf, used, desc_size, loongson_mem_map,
+                                 reserved_type, 0))
+    {
+      grub_efi_free_pages ((grub_addr_t) mmap_buf, GRUB_EFI_BYTES_TO_PAGES (mmap_size));
+      return grub_error (GRUB_ERR_BAD_OS, "EFI memory map does not fit LoongArch BPI");
+    }
+
+  err = grub_efi_finish_boot_services (&mmap_size, mmap_buf, NULL, &desc_size, NULL);
   if (err)
     return err;
 
-  if (!mmap_buf || !mmap_size || !desc_size)
-    return -1;
-
-  /*
-     According to UEFI SPEC,mmap_buf is the accurate Memory Map array \
-     now we can fill platform specific memory structure.
-     */
-  for (lsdesc = mmap_buf; lsdesc < (grub_efi_memory_descriptor_t *)((char *)mmap_buf + mmap_size);
-      lsdesc = (grub_efi_memory_descriptor_t *)((char *)lsdesc + desc_size))
-    {
-      /* System RAM */
-      if((lsdesc->type != GRUB_EFI_ACPI_RECLAIM_MEMORY) && \
-	 (lsdesc->type != GRUB_EFI_ACPI_MEMORY_NVS) && \
-	 (lsdesc->type != GRUB_EFI_RUNTIME_SERVICES_DATA) && \
-	 (lsdesc->type != GRUB_EFI_RUNTIME_SERVICES_CODE) && \
-	 (lsdesc->type != GRUB_EFI_RESERVED_MEMORY_TYPE) && \
-	 (lsdesc->type != GRUB_EFI_PAL_CODE))
-	{
-	  free_mem[free_index].mem_type = GRUB_ADDRESS_TYPE_SYSRAM;
-	  free_mem[free_index].mem_start = (lsdesc->physical_start) & GRUB_EFI_MAX_PHY_ADDRESS;
-	  free_mem[free_index].mem_size = lsdesc->num_pages * GRUB_EFI_PAGE_SIZE;
-	  free_index++;
-
-	  /*ACPI*/
-	}else if((lsdesc->type == GRUB_EFI_ACPI_RECLAIM_MEMORY)){
-	    acpi_table_mem[acpi_table_index].mem_type = GRUB_ADDRESS_TYPE_ACPI;
-	    acpi_table_mem[acpi_table_index].mem_start = (lsdesc->physical_start) & GRUB_EFI_MAX_PHY_ADDRESS;
-	    acpi_table_mem[acpi_table_index].mem_size = lsdesc->num_pages * GRUB_EFI_PAGE_SIZE;
-	    acpi_table_index++;
-	}else if((lsdesc->type == GRUB_EFI_ACPI_MEMORY_NVS)){
-	    acpi_nvs_mem[acpi_nvs_index].mem_type = GRUB_ADDRESS_TYPE_NVS;
-	    acpi_nvs_mem[acpi_nvs_index].mem_start = (lsdesc->physical_start) & GRUB_EFI_MAX_PHY_ADDRESS;
-	    acpi_nvs_mem[acpi_nvs_index].mem_size = lsdesc->num_pages * GRUB_EFI_PAGE_SIZE;
-	    acpi_nvs_index++;
-
-	/* Reserve */
-	}else{
-	    reserve_mem[reserve_index].mem_type = GRUB_ADDRESS_TYPE_RESERVED;
-	    reserve_mem[reserve_index].mem_start = (lsdesc->physical_start) & GRUB_EFI_MAX_PHY_ADDRESS;
-	    reserve_mem[reserve_index].mem_size = lsdesc->num_pages * GRUB_EFI_PAGE_SIZE;
-	    reserve_index++;
-	}
-    }
-
-  tmp_index = loongson_mem_map->map_count;
-  /*System RAM Sort*/
-  tmp_index = grub_efi_loongarch64_memmap_sort(free_mem,
-						free_index,
-						loongson_mem_map,
-						tmp_index,
-						GRUB_ADDRESS_TYPE_SYSRAM);
-  /*ACPI Sort*/
-  tmp_index = grub_efi_loongarch64_memmap_sort(acpi_table_mem,
-						acpi_table_index,
-						loongson_mem_map,
-						tmp_index,
-						GRUB_ADDRESS_TYPE_ACPI);
-  tmp_index = grub_efi_loongarch64_memmap_sort(acpi_nvs_mem,
-						acpi_nvs_index,
-						loongson_mem_map,
-						tmp_index,
-						GRUB_ADDRESS_TYPE_NVS);
-
-  /*Reserve Sort*/
-  {
-    grub_uint64_t loongarch_addr;
-    asm volatile ("csrrd %0, 0x181" : "=r" (loongarch_addr));
-    if ((loongarch_addr & 0xff00000000000000) == 0x9000000000000000)
-      tmp_index = grub_efi_loongarch64_memmap_sort(reserve_mem,
-						reserve_index,
-						loongson_mem_map,
-						tmp_index,
-						GRUB_ADDRESS_TYPE_RESERVED);
-    else
-      tmp_index = grub_efi_loongarch64_memmap_sort(reserve_mem,
-						reserve_index,
-						loongson_mem_map,
-						tmp_index,
-						GRUB_ADDRESS_TYPE_RESERVED + 1);
-  }
-  loongson_mem_map->map_count = tmp_index;
+  /* Returning to the firmware is no longer possible after ExitBootServices. */
+  if (!loongarch_append_efi_map (mmap_buf, mmap_size, desc_size, loongson_mem_map,
+                                 reserved_type, 1))
+    grub_fatal ("final EFI memory map does not fit LoongArch BPI");
   loongson_mem_map->header.checksum = 0;
 
   checksum = grub_kernel_update_checksum ((grub_uint8_t *) loongson_mem_map,

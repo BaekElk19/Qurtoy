@@ -36,6 +36,7 @@
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/DriverBinding.h>
 #include <Ventoy.h>
+#include "QurtoyLayout.h"
 
 BOOLEAN gDebugPrint = FALSE;
 BOOLEAN gBootFallBack = FALSE;
@@ -371,6 +372,11 @@ EFI_HANDLE EFIAPI ventoy_get_parent_handle(IN EFI_DEVICE_PATH_PROTOCOL *pDevPath
     Status = gBS->LocateDevicePath(&gEfiDevicePathProtocolGuid, &pCurNode, &Handle);
     debug("Status:%r Parent Handle:%p DP:%s", Status, Handle, ConvertDevicePathToText(pTmpDevPath, FALSE, FALSE));
 
+    /* LocateDevicePath can also return a more distant ancestor. */
+    if (EFI_ERROR(Status) || !IsDevicePathEnd(pCurNode))
+    {
+        Handle = NULL;
+    }
     FreePool(pTmpDevPath);
 
     return Handle;
@@ -468,35 +474,21 @@ EFI_STATUS EFIAPI ventoy_delete_variable(VOID)
     return Status;
 }
 
-#if (VENTOY_DEVICE_WARN != 0)
-STATIC VOID ventoy_warn_invalid_device(VOID)
+STATIC VOID ventoy_warn_invalid_device(CONST CHAR8 *CheckCode, UINT32 Sectors)
 {
-    STATIC BOOLEAN flag = FALSE;
+    STATIC BOOLEAN shown = FALSE;
 
-    if (flag)
-    {
+    if (!CheckCode && shown)
         return;
-    }
 
-    flag = TRUE;
+    shown = TRUE;
     gST->ConOut->ClearScreen(gST->ConOut);
-    gST->ConOut->OutputString(gST->ConOut, VTOY_WARNING L"\r\n");
-    gST->ConOut->OutputString(gST->ConOut, VTOY_WARNING L"\r\n");
-    gST->ConOut->OutputString(gST->ConOut, VTOY_WARNING L"\r\n\r\n\r\n");
-
-    gST->ConOut->OutputString(gST->ConOut, L"This is NOT a standard Ventoy device and is NOT supported.\r\n\r\n");
-    gST->ConOut->OutputString(gST->ConOut, L"You should follow the official instructions in https://www.ventoy.net\r\n");
-
-    gST->ConOut->OutputString(gST->ConOut, L"\r\n\r\nWill exit after 10 seconds ...... ");
-
+    if (CheckCode)
+        Print(L"Qurtoy: GRUB device check failed (%a). Boot stopped.\r\n", CheckCode);
+    else
+        Print(L"Qurtoy: unexpected MBR layout. VTOYEFI=%u sectors, expected 131072. Continuing.\r\n", Sectors);
     sleep(10);
 }
-#else
-STATIC VOID ventoy_warn_invalid_device(VOID)
-{
-
-}
-#endif
 
 STATIC EFI_STATUS EFIAPI ventoy_load_image
 (
@@ -593,12 +585,13 @@ STATIC EFI_STATUS EFIAPI ventoy_find_iso_disk(IN EFI_HANDLE ImageHandle)
             pMBR = (MBR_HEAD *)pBuffer;
             if (g_os_param_reserved[6] == 0 && pMBR->PartTbl[0].FsFlag != 0xEE)
             {
-                if (pMBR->PartTbl[0].StartSectorId != 2048 ||
-                    pMBR->PartTbl[1].SectorCount != 131072 ||
-                    pMBR->PartTbl[1].StartSectorId != pMBR->PartTbl[0].StartSectorId + pMBR->PartTbl[0].SectorCount)
+                if (!QurtoyMbrLayoutValid(pMBR->PartTbl[0].StartSectorId,
+                                          pMBR->PartTbl[0].SectorCount,
+                                          pMBR->PartTbl[1].StartSectorId,
+                                          pMBR->PartTbl[1].SectorCount))
                 {
                     debug("Failed to check disk part table");
-                    ventoy_warn_invalid_device();
+                    ventoy_warn_invalid_device(NULL, pMBR->PartTbl[1].SectorCount);
                 }
             }
 
@@ -638,9 +631,15 @@ STATIC EFI_STATUS EFIAPI ventoy_find_iso_disk_fs(IN EFI_HANDLE ImageHandle)
     EFI_STATUS Status = EFI_SUCCESS;
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *pFile = NULL;
     EFI_DEVICE_PATH_PROTOCOL *pDevPath = NULL;
-#if defined (MDE_CPU_LOONGARCH64)
     EFI_DEVICE_PATH_PROTOCOL *pNode = NULL;
-#endif
+
+    gBlockData.DiskFsHandle = NULL;
+    gBlockData.pDiskFs = NULL;
+    gBlockData.pDiskFsDevPath = NULL;
+    if (!gBlockData.RawBlockIoHandle)
+    {
+        return EFI_NOT_FOUND;
+    }
 
     Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiSimpleFileSystemProtocolGuid,
                                      NULL, &Count, &Handles);
@@ -664,17 +663,18 @@ STATIC EFI_STATUS EFIAPI ventoy_find_iso_disk_fs(IN EFI_HANDLE ImageHandle)
                                    ImageHandle,
                                    Handles[i],
                                    EFI_OPEN_PROTOCOL_GET_PROTOCOL);
-        if (EFI_ERROR(Status))
+        if (EFI_ERROR(Status) || !pDevPath)
         {
             debug("Failed to open device path protocol %r", Status);
             continue;
         }
 
         debug("Handle:%p FS DP: <%s>", Handles[i], ConvertDevicePathToText(pDevPath, FALSE, FALSE));
-#if defined (MDE_CPU_LOONGARCH64)
         /* The firmware can expose both the compatibility entry and VTOYEFI. */
         pNode = pDevPath;
-        while (!IsDevicePathEnd(pNode) && !IsDevicePathEnd(NextDevicePathNode(pNode)))
+        while (!IsDevicePathEnd(pNode) &&
+               DevicePathNodeLength(pNode) >= sizeof(EFI_DEVICE_PATH_PROTOCOL) &&
+               !IsDevicePathEnd(NextDevicePathNode(pNode)))
         {
             pNode = NextDevicePathNode(pNode);
         }
@@ -685,7 +685,6 @@ STATIC EFI_STATUS EFIAPI ventoy_find_iso_disk_fs(IN EFI_HANDLE ImageHandle)
         {
             continue;
         }
-#endif
         Parent = ventoy_get_parent_handle(pDevPath);
 
         if (Parent == gBlockData.RawBlockIoHandle)
@@ -700,7 +699,7 @@ STATIC EFI_STATUS EFIAPI ventoy_find_iso_disk_fs(IN EFI_HANDLE ImageHandle)
 
     FreePool(Handles);
 
-    return EFI_SUCCESS;
+    return gBlockData.DiskFsHandle ? EFI_SUCCESS : EFI_NOT_FOUND;
 }
 
 STATIC EFI_STATUS EFIAPI ventoy_load_isoefi_driver(IN EFI_HANDLE ImageHandle)
@@ -950,7 +949,7 @@ STATIC EFI_STATUS EFIAPI ventoy_parse_cmdline(IN EFI_HANDLE ImageHandle)
 
     if (pEnv[0] != '0' || pEnv[1] != 0)
     {
-        ventoy_warn_invalid_device();
+        ventoy_warn_invalid_device(pEnv, 0);
         return EFI_INVALID_PARAMETER;
     }
 

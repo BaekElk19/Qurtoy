@@ -72,63 +72,41 @@ EFI_STATUS ShowEfiDrivers(IN EFI_HANDLE    ImageHandle, IN CONST CHAR16 *CmdLine
     CHAR16 *DriverName = NULL;
     EFI_HANDLE *Handles = NULL;
     EFI_STATUS Status = EFI_SUCCESS;
-    EFI_COMPONENT_NAME_PROTOCOL *NameProtocol = NULL;
-    EFI_COMPONENT_NAME2_PROTOCOL *Name2Protocol = NULL;
-    
+    UINTN Ver;
+    EFI_GUID *Guid;
+    VOID *Protocol;
+
     (VOID)ImageHandle;
     (VOID)CmdLine;
 
-    Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiComponentName2ProtocolGuid, 
-                                     NULL, &Count, &Handles);
-    if (EFI_ERROR(Status))
+    for (Ver = 2; Ver > 0; Ver--)
     {
-        return Status;
-    }
-
-    for (i = 0; i < Count; i++)
-    {
-        Status = gBS->HandleProtocol(Handles[i], &gEfiComponentName2ProtocolGuid, (VOID **)&Name2Protocol);
+        Guid = Ver == 2 ? &gEfiComponentName2ProtocolGuid : &gEfiComponentNameProtocolGuid;
+        Handles = NULL;
+        Count = 0;
+        Status = gBS->LocateHandleBuffer(ByProtocol, Guid, NULL, &Count, &Handles);
         if (EFI_ERROR(Status))
         {
             continue;
         }
 
-        DriverName = NULL;
-        Status = VtoyGetComponentName(2, Name2Protocol, &DriverName);
-        if ((!EFI_ERROR(Status)) && (DriverName))
+        for (i = 0; i < Count; i++)
         {
-            AddEfiDriverName(DriverName);
-        }
-    }
-
-    Count = 0;
-    FreePool(Handles);
-    Handles = NULL;
-
-    Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiComponentNameProtocolGuid, 
-                                     NULL, &Count, &Handles);
-    if (EFI_ERROR(Status))
-    {
-        return Status;
-    }
-
-    for (i = 0; i < Count; i++)
-    {
-        Status = gBS->HandleProtocol(Handles[i], &gEfiComponentNameProtocolGuid, (VOID **)&NameProtocol);
-        if (EFI_ERROR(Status))
-        {
-            continue;
+            Status = gBS->HandleProtocol(Handles[i], Guid, &Protocol);
+            if (EFI_ERROR(Status))
+            {
+                continue;
+            }
+            DriverName = NULL;
+            Status = VtoyGetComponentName(Ver, Protocol, &DriverName);
+            if (!EFI_ERROR(Status) && DriverName)
+            {
+                AddEfiDriverName(DriverName);
+            }
         }
 
-        DriverName = NULL;
-        Status = VtoyGetComponentName(1, Name2Protocol, &DriverName);
-        if ((!EFI_ERROR(Status)) && (DriverName))
-        {
-            AddEfiDriverName(DriverName);
-        }
+        FreePool(Handles);
     }
-
-    FreePool(Handles);
 
     for (i = 0; i < g_EfiDriverNameCnt; i++)
     {

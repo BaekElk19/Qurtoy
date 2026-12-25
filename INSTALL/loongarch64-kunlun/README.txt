@@ -1,6 +1,6 @@
 Qurtoy 昆仑固件兼容入口（LoongArch64）
 
-使用 Qurtoy 1.0.4 的 Windows Ventoy2Disk 全新制盘时，安装器会把龙芯
+使用 Qurtoy 1.0.4 及后续版本的 Windows Ventoy2Disk 全新制盘时，安装器会把龙芯
 兼容入口写入第一数据分区。如果需要手动添加，例如用 Linux 制盘或给旧盘
 补入口，请将本目录里的 EFI 文件夹复制到存放 ISO 的分区根目录。最后应得到
 EFI\BOOT\BOOTLOONGARCH64.EFI。请保留已有的其他 EFI 文件。

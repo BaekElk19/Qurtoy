@@ -27,6 +27,12 @@
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
+#if defined (__mips__) && (_MIPS_SIM == _ABI64) && defined (GRUB_MACHINE_EFI)
+#define REGION_PHYS(ptr) grub_vtop (ptr)
+#else
+#define REGION_PHYS(ptr) ((grub_addr_t) (ptr))
+#endif
+
 struct grub_relocator
 {
   struct grub_relocator_chunk *chunks;
@@ -533,10 +539,10 @@ malloc_in_range (struct grub_relocator *rel,
 		    (unsigned long) (r + 1) + r->size);
 #endif
       events[N].type = FIRMWARE_BLOCK_START;
-      events[N].pos = (grub_addr_t) r - r->pre_size;
+      events[N].pos = REGION_PHYS (r) - r->pre_size;
       N++;
       events[N].type = FIRMWARE_BLOCK_END;
-      events[N].pos = (grub_addr_t) (r + 1) + r->size;
+      events[N].pos = REGION_PHYS (r + 1) + r->size;
       N++;
     }
   {
@@ -772,6 +778,9 @@ malloc_in_range (struct grub_relocator *rel,
   }
 
   grub_mm_base = base_saved;
+#if defined (__mips__) && (_MIPS_SIM == _ABI64) && defined (GRUB_MACHINE_EFI)
+  grub_loongson_relocator_flush ();
+#endif
   grub_free (events);
   grub_free (eventt);
   grub_free (counter);
@@ -899,7 +908,7 @@ malloc_in_range (struct grub_relocator *rel,
 	  case REG_BEG_START:
 	  case IN_REG_START:
 	    if (events[j].type == REG_BEG_START &&
-		(grub_addr_t) (events[j].reg + 1) > target)
+		REGION_PHYS (events[j].reg + 1) > target)
 	      regbeg++;
 	    else
 	      inreg++;
@@ -955,6 +964,9 @@ malloc_in_range (struct grub_relocator *rel,
 
   /* Malloc is available again.  */
   grub_mm_base = base_saved;
+#if defined (__mips__) && (_MIPS_SIM == _ABI64) && defined (GRUB_MACHINE_EFI)
+  grub_loongson_relocator_flush ();
+#endif
 
   grub_free (eventt);
   grub_free (counter);
@@ -1133,7 +1145,7 @@ malloc_in_range (struct grub_relocator *rel,
 	  case REG_BEG_START:
 	  case IN_REG_START:
 	    if (events[j].type == REG_BEG_START &&
-		(grub_addr_t) (events[j].reg + 1) > target)
+		REGION_PHYS (events[j].reg + 1) > target)
 	      regbeg++;
 	    else
 	      inreg++;
@@ -1235,6 +1247,9 @@ grub_relocator_alloc_chunk_addr (struct grub_relocator *rel,
   struct grub_relocator_chunk *chunk;
   grub_phys_addr_t min_addr = 0, max_addr;
 
+#if defined (__mips__) && (_MIPS_SIM == _ABI64) && defined (GRUB_MACHINE_EFI)
+  grub_loongson_relocator_begin ();
+#endif
   if (target > ~size)
     return grub_error (GRUB_ERR_BUG, "address is out of range");
 
@@ -1284,6 +1299,30 @@ grub_relocator_alloc_chunk_addr (struct grub_relocator *rel,
 	  break;
 	}
 
+#if defined (__mips__) && (_MIPS_SIM == _ABI64) && defined (GRUB_MACHINE_EFI)
+      {
+        grub_mm_region_t region;
+        grub_size_t largest = 0;
+        for (region = grub_mm_base; region; region = region->next)
+          {
+            grub_mm_header_t h = region->first;
+            if (h->magic != GRUB_MM_FREE_MAGIC)
+              continue;
+            do
+              {
+                if (h->size > largest)
+                  largest = h->size;
+                h = h->next;
+              }
+            while (h != region->first);
+          }
+        grub_printf ("MIPS64 largest heap block=%llx bytes\n",
+                     (unsigned long long) (largest << GRUB_MM_ALIGN_LOG2));
+      }
+      grub_loongson_relocator_report ();
+      grub_printf ("MIPS64 relocation failed: target=%llx span=%llx\n",
+                   (unsigned long long) target, (unsigned long long) size);
+#endif
       grub_dprintf ("relocator", "not allocated\n");
       grub_free (chunk);
       return grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
@@ -1355,6 +1394,14 @@ grub_relocator_alloc_chunk_align_iter (grub_uint64_t addr, grub_uint64_t sz,
 
   if (type != GRUB_MEMORY_AVAILABLE)
     return 0;
+#if defined (__mips__) && (_MIPS_SIM == _ABI64) && defined (GRUB_MACHINE_EFI)
+  if ((addr >> 32) == 0x98000000ULL)
+    addr -= 0x9800000000000000ULL;
+  if (addr >= 0x100000000ULL)
+    return 0;
+  if (sz > 0x100000000ULL - addr)
+    sz = 0x100000000ULL - addr;
+#endif
   candidate = ALIGN_UP (addr, ctx->align);
   if (candidate < ctx->min_addr)
     candidate = ALIGN_UP (ctx->min_addr, ctx->align);

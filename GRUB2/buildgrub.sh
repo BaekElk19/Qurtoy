@@ -8,6 +8,14 @@ SRC_DIR="$VT_GRUB_DIR/SRC/$SRC_NAME"
 MOD_SRC_DIR="$VT_GRUB_DIR/MOD_SRC/$SRC_NAME"
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 
+# Never silently package the last checkout's EFI when a toolchain is absent.
+for tool in gcc aarch64-linux-gnu-gcc loongarch64-linux-gnu-gcc; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+done
+command -v mips64el-linux-gnuabi64-gcc >/dev/null ||
+    command -v mips64el-linux-gnuabi64-gcc-12 >/dev/null ||
+    { echo "Missing MIPS64EL compiler" >&2; exit 1; }
+
 rm -rf "$VT_GRUB_DIR/INSTALL" "$VT_GRUB_DIR/SRC" "$VT_GRUB_DIR/NBP" "$VT_GRUB_DIR/PXE"
 mkdir -p "$VT_GRUB_DIR/SRC" "$VT_GRUB_DIR/NBP" "$VT_GRUB_DIR/PXE"
 
@@ -27,16 +35,16 @@ build_target() {
 
 # x86_64 UEFI is the current primary target.
 build_target x86_64-efi --with-platform=efi --prefix="$VT_GRUB_DIR/INSTALL/"
-sh install.sh uefi
+sh -e install.sh uefi
 
 # i386 BIOS is required for boot.img/core.img generation used by Ventoy2Disk.
 build_target i386-pc --target=i386 --with-platform=pc --prefix="$VT_GRUB_DIR/INSTALL/"
-sh install.sh
+sh -e install.sh
 
-# Build extra targets only when their toolchains are available.
+# All six targets are required for Qurtoy release materials.
 if command -v i686-linux-gnu-gcc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1; then
     build_target i386-efi --target=i386 --with-platform=efi --prefix="$VT_GRUB_DIR/INSTALL/"
-    sh install.sh i386efi
+    sh -e install.sh i386efi
 fi
 
 if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
@@ -51,7 +59,7 @@ if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
         TARGET_STRIP=aarch64-linux-gnu-strip \
         TARGET_NM=aarch64-linux-gnu-nm \
         TARGET_RANLIB=aarch64-linux-gnu-ranlib
-    sh install.sh arm64
+    sh -e install.sh arm64
 fi
 
 if command -v loongarch64-linux-gnu-gcc >/dev/null 2>&1; then
@@ -66,7 +74,7 @@ if command -v loongarch64-linux-gnu-gcc >/dev/null 2>&1; then
         TARGET_STRIP=loongarch64-linux-gnu-strip \
         TARGET_NM=loongarch64-linux-gnu-nm \
         TARGET_RANLIB=loongarch64-linux-gnu-ranlib
-    sh install.sh loongarch64
+    sh -e install.sh loongarch64
 fi
 
 MIPS64EL_CC=""
@@ -89,5 +97,7 @@ if [ -n "$MIPS64EL_CC" ]; then
         TARGET_STRIP=mips64el-linux-gnuabi64-strip \
         TARGET_NM=mips64el-linux-gnuabi64-nm \
         TARGET_RANLIB=mips64el-linux-gnuabi64-ranlib
-    sh install.sh mips64el
+    sh -e install.sh mips64el
 fi
+
+python3 "$VT_GRUB_DIR/../scripts/check-runtime.py" --record-grub

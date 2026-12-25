@@ -36,7 +36,9 @@ export SED=$BUSYBOX_PATH/sed
 export SLEEP=$BUSYBOX_PATH/sleep
 export HEAD=$BUSYBOX_PATH/head
 
-if [ -e $BUSYBOX_PATH/busyboxaa64.xz ]; then
+if [ -e $BUSYBOX_PATH/busyboxl64.xz ]; then
+    export VTOY_ARCH=loongarch64
+elif [ -e $BUSYBOX_PATH/busyboxaa64.xz ]; then
     export VTOY_ARCH=aarch64
 elif [ -e $BUSYBOX_PATH/busyboxm64e.xz ]; then
     export VTOY_ARCH=mips64el
@@ -57,7 +59,10 @@ fi
 echo $VTOY_ARCH > $VTOY_PATH/ventoy_arch
 
 
-if [ "$VTOY_ARCH" = "aarch64" ]; then
+if [ "$VTOY_ARCH" = "loongarch64" ]; then
+    # busybox is pre-unpacked. GRUB renames its l64 copy to ash.
+    true
+elif [ "$VTOY_ARCH" = "aarch64" ]; then
     $BUSYBOX_PATH/xzminidecaa64 < $BUSYBOX_PATH/busyboxaa64.xz > $BUSYBOX_PATH/busybox
     $BUSYBOX_PATH/vtchmodaa64 $BUSYBOX_PATH/busybox
 elif [ "$VTOY_ARCH" = "mips64el" ]; then
@@ -113,7 +118,11 @@ else
 fi
 
 
-if [ "$VTOY_ARCH" = "x86_64" ]; then
+if [ "$VTOY_ARCH" = "loongarch64" ]; then
+    echo "Use LoongArch64 busybox toolkit ..." >>$VTLOG
+    ln -s $BUSYBOX_PATH/xzminidecl64 $BUSYBOX_PATH/xzminidec
+    ln -s $VTOY_PATH/tool/dmsetupla64 $VTOY_PATH/tool/dmsetup
+elif [ "$VTOY_ARCH" = "x86_64" ]; then
     echo "Use x86_64 busybox toolkit ..." >>$VTLOG
     $BUSYBOX_PATH/xzcat $BUSYBOX_PATH/xzcat64_musl.xz > $BUSYBOX_PATH/xzcat_musl
     $BUSYBOX_PATH/chmod +x $BUSYBOX_PATH/xzcat_musl

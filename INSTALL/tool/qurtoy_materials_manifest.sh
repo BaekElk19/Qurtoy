@@ -56,15 +56,12 @@ EOF
 generate_manifest() {
     local install_dir=${1:-.}
     local manifest="$install_dir/.qurtoy-materials-manifest"
+    local inputs
+    inputs=$(cd "$(dirname "$0")/.." && pwd)
     local mnt
-    local source_iso=${QURTOY_LOONGARCH64_ISO:-/media/qur/Ventoy/loongarch64.iso}
-
+    local debian_dir=${QURTOY_DEBIAN_DIR:-$inputs/../build/debian-loong64}
     install_dir=$(cd "$install_dir" && pwd)
-    if ! [ -f "$source_iso" ]; then
-        echo "WARNING: missing LoongArch64 source ISO for manifest: $source_iso" >&2
-        echo "WARNING: manifest will record source_loongarch64_iso_sha256 MISSING." >&2
-    fi
-
+    python3 "$inputs/../scripts/loong64-debian.py" "$debian_dir"
     MANIFEST_WORK_DIR=$(mktemp -d /tmp/qurtoy-manifest.XXXXXX)
     trap manifest_cleanup EXIT
     mnt=$(mount_vtoyefi_image "$install_dir" "$MANIFEST_WORK_DIR")
@@ -73,12 +70,9 @@ generate_manifest() {
     {
         echo "QURTOY_MATERIALS_MANIFEST_V1"
         echo "generated_at_utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        echo "source_loongarch64_iso_name ${source_iso##*/}"
-        if [ -f "$source_iso" ]; then
-            echo "source_loongarch64_iso_sha256 $(sha256_of "$source_iso")"
-        else
-            echo "source_loongarch64_iso_sha256 MISSING"
-        fi
+        echo "source_loongarch64 Debian-loong64"
+        echo "source_loongarch64_lock_sha256 $(sha256_of "$inputs/../IMG/loongarch64-debian-inputs.tsv")"
+        echo "source_loongarch64_tar_sha256 $(sha256_of "$debian_dir/source.tar")"
 
         for path in \
             boot/boot.img \
@@ -89,13 +83,15 @@ generate_manifest() {
             echo "sha256 $path $(sha256_of "$install_dir/$path")"
         done
 
-        for path in ventoy/ventoy.cpio ventoy/ventoy_arm64.cpio ventoy/ventoy_loongarch64.cpio ventoy/ventoy_mips64.cpio; do
+        for path in ventoy/ventoy.cpio ventoy/ventoy_arm64.cpio ventoy/ventoy_loongarch64.cpio ventoy/ventoy_mips64.cpio ventoy/ventoy_x86.cpio; do
             if [ -f "$install_dir/$path" ]; then
                 echo "source_sha256 $path $(sha256_of "$install_dir/$path")"
             fi
         done
 
-        for path in ventoy/ventoy.cpio ventoy/ventoy_loongarch64.cpio ventoy/ventoy_mips64.cpio; do
+        for path in ventoy/ventoy{,_arm64,_loongarch64,_mips64,_x86}.cpio \
+            ventoy/{ventoy,vtoyutil}_{aa64,x64,ia32,loongarch64}.efi EFI/BOOT/BOOTMIPS.EFI; do
+            cmp "$inputs/$path" "$mnt/$path"
             echo "embedded_sha256 $path $(sha256_of "$mnt/$path")"
         done
 
@@ -139,27 +135,17 @@ verify_manifest() {
         exit 1
     fi
 
-    local source_iso_path
-    local source_iso_hash
-    source_iso_path=${QURTOY_LOONGARCH64_ISO:-$(manifest_value "$manifest" source_loongarch64_iso_path)}
-    if [ -n "${QURTOY_LOONGARCH64_ISO:-}" ] && [ ! -f "$source_iso_path" ]; then
-        echo "ERROR: source ISO does not exist: $source_iso_path" >&2
+    local lock_hash source_hash
+    lock_hash=$(manifest_value "$manifest" source_loongarch64_lock_sha256)
+    source_hash=$(manifest_value "$manifest" source_loongarch64_tar_sha256)
+    if [[ $(manifest_value "$manifest" source_loongarch64) != Debian-loong64 ||
+          ! $lock_hash =~ ^[a-f0-9]{64}$ || ! $source_hash =~ ^[a-f0-9]{64}$ ]]; then
+        echo "Invalid Debian loong64 provenance" >&2
         exit 1
     fi
-    source_iso_hash=$(manifest_value "$manifest" source_loongarch64_iso_sha256)
-    if [ -z "$source_iso_hash" ] || [ "$source_iso_hash" = "MISSING" ]; then
-        echo "ERROR: manifest does not contain a verified LoongArch64 source ISO hash." >&2
-        echo "Regenerate materials with QURTOY_LOONGARCH64_ISO pointing to the original ISO." >&2
-        exit 1
-    fi
-    if [ -f "$source_iso_path" ]; then
-        actual=$(sha256_of "$source_iso_path")
-        if [ "$actual" != "$source_iso_hash" ]; then
-            echo "ERROR: LoongArch64 source ISO hash mismatch." >&2
-            echo "expected $source_iso_hash" >&2
-            echo "actual   $actual" >&2
-            exit 1
-        fi
+    if [[ -n ${QURTOY_DEBIAN_DIR:-} ]]; then
+        [[ $(sha256_of "$QURTOY_DEBIAN_DIR/source.tar") == "$source_hash" ]] ||
+            { echo "Wrong Debian companion source.tar" >&2; exit 1; }
     fi
 
     while read -r _ path expected; do

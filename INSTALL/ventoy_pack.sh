@@ -29,10 +29,7 @@ if ! [ -d $GRUB_DIR ]; then
 fi
 
 
-cd ../IMG
-bash mkcpio.sh
-bash mkloopex.sh
-cd -
+bash ../scripts/build-runtime.sh || exit 1
 
 cd ../Unix
 sh pack_unix.sh
@@ -80,7 +77,7 @@ mkdir -p $tmpmnt
 
 mount ${LOOP}p2  $tmpmnt 
 
-qurtoy_populate_vtoyefi_payload "$tmpmnt"
+qurtoy_populate_vtoyefi_payload "$tmpmnt" || exit 1
 
 
 umount $tmpmnt && rm -rf $tmpmnt
@@ -139,9 +136,10 @@ dd status=none if=$LOOP of=$tmpdir/ventoy/ventoy.disk.img bs=512 count=$VENTOY_S
 
 # xz --check=crc32 $tmpdir/ventoy/ventoy_4k.disk.img
 
-xz --check=crc32 $tmpdir/ventoy/ventoy.disk.img
+xz --check=crc32 $tmpdir/ventoy/ventoy.disk.img || exit 1
+python3 ../scripts/check-runtime.py "$tmpdir/ventoy/ventoy.disk.img.xz" || exit 1
 
-bash ./tool/qurtoy_materials_manifest.sh generate "$tmpdir"
+bash ./tool/qurtoy_materials_manifest.sh generate "$tmpdir" || exit 1
 cp $OPT "$tmpdir/.qurtoy-materials-manifest" "$tmpdir/ventoy/"
 
 
@@ -194,28 +192,12 @@ tar -czvf ventoy-${curver}-linux.tar.gz $tmpdir
 
 
 
-rm -f ventoy-${curver}-windows.zip
-
-cp $OPT Ventoy2Disk.exe $tmpdir/
-cp $OPT VentoyPlugson.exe $tmpdir/
-cp $OPT VentoyVlnk.exe $tmpdir/
-cp $OPT FOR_X64_ARM.txt $tmpdir/
-mkdir -p $tmpdir/altexe
-cp $OPT Ventoy2Disk_*.exe $tmpdir/altexe/
-cp $OPT VentoyPlugson_*.exe $tmpdir/altexe/
-
-
-
-cp $OPT $tmpdir/tool/plugson.tar.xz $tmpdir/ventoy/
-cp $OPT $LANG_DIR/languages.json $tmpdir/ventoy/
-rm -rf $tmpdir/tool
-rm -f $tmpdir/*.sh
-rm -f $tmpdir/VentoyGUI.*
-rm -rf $tmpdir/WebUI
-rm -f $tmpdir/README
-
-
-zip -r ventoy-${curver}-windows.zip $tmpdir/
+# Never ship the historical installer EXEs from INSTALL.
+if [ -n "$QURTOY_WINDOWS_BUILD" ]; then
+    python3 ../scripts/package-windows.py "$QURTOY_WINDOWS_BUILD" "$tmpdir" || exit 1
+else
+    echo "Linux only. Set QURTOY_WINDOWS_BUILD to the fresh MSBuild output for Windows."
+fi
 
 rm -rf $tmpdir
 
@@ -226,7 +208,7 @@ cd $CurDir
 
 mv ../LiveCDGUI/ventoy*.iso ./
 
-if [ -e ventoy-${curver}-windows.zip ] && [ -e ventoy-${curver}-linux.tar.gz ]; then
+if [ -e ventoy-${curver}-linux.tar.gz ]; then
     echo -e "\n ============= SUCCESS =================\n"
 else
     echo -e "\n ============= FAILED =================\n"
@@ -235,4 +217,7 @@ fi
 
 rm -f log.txt
 rm -f sha256.txt
-sha256sum ventoy-${curver}-* > sha256.txt
+sha256sum ventoy-${curver}-linux.tar.gz > sha256.txt
+if [ -n "$QURTOY_WINDOWS_BUILD" ]; then
+    sha256sum "$QURTOY_WINDOWS_BUILD/qurtoy-${curver}-windows.zip" >> sha256.txt || exit 1
+fi
