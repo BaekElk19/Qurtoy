@@ -20,6 +20,8 @@ sudo --preserve-env=QURTOY_DEBIAN_DIR,QURTOY_EDK_CACHE,QURTOY_QEMU_DIR,QURTOY_WI
 
 ARM64 ISO9660 使用 [EfiFs v1.13](https://github.com/pbatard/EfiFs/tree/0f1b63b92f61f23fe17697d24df7164f1d13fa1f)、[对应 GRUB](https://github.com/rhboot/grub2/tree/f10ad08fa2a02dce95774c1b5caee38254b30531) 和仓内 `EDK2/efifs-ventoy.patch`，需要 patch。旧驱动在 AArch64 QEMU 强制挂载时发生同步异常。只替换此驱动的对照通过后，已把它纳入运行时构建记录和镜像复核。
 
+龙芯 LoongArch64 的早期启动环境使用仓库内的 [smallz4cat](LZIP/smallz4cat.c) 静态构建 `tool/lz4cat`。[许可声明](License/license-smallz4.txt) 随 Windows 包分发。`check-runtime.py --probe` 会从嵌套的 CPIO 中取出这个文件，用 QEMU 检查跨 8 MiB 分块的旧格式 LZ4 解压结果。
+
 ## Windows 制盘程序和本地候选包
 
 在 Visual Studio 2022 的 Developer PowerShell 中安装好 C++ 桌面开发、MSVC v143、Windows SDK、Python，确保 MSBuild.exe 在 PATH 中。
@@ -49,10 +51,11 @@ python3 scripts/check-runtime.py INSTALL/ventoy/ventoy.disk.img.xz
 sudo --preserve-env=QURTOY_DEBIAN_DIR bash INSTALL/tool/qurtoy_materials_manifest.sh verify INSTALL
 ```
 
-昆仑与龙芯兼容改动还需执行以下回归。它们覆盖 FAT32 的 ISO 区间及其他后缀、龙架构旧世界的重定位失败和 BPI 内存表容量、Deepin 两种 initramfs 路径以及 GRUB 配置语法。运行时使用具有 ASan、UBSan 的主机 GCC。
+昆仑与龙芯兼容改动还需执行以下回归。它们覆盖 exFAT 连续与分段 ISO 的扇区换算、FAT32 的 ISO 区间及其他后缀、龙架构旧世界的重定位失败和 BPI 内存表容量、Deepin 两种 initramfs 路径以及 GRUB 配置语法。运行时使用具有 ASan、UBSan 的主机 GCC。
 
 ```sh
 python3 scripts/test-fat-iso-map.py
+python3 scripts/test-exfat-iso-map.py
 python3 scripts/test-loongarch-loader.py
 python3 scripts/test-loongarch-map.py
 python3 scripts/test-deepin-hook.py

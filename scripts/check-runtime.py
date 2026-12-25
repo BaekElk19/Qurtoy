@@ -19,7 +19,7 @@ ARCH = {"arm64": {"aa64": "aarch64"}, "mips64": {"m64e": "mips64el"},
         "loongarch64": {"l64": "loongarch64"}, "x86": {"32": "i386", "64": "x86_64"}}
 MACHINES = {"aa64": 0xaa64, "ia32": 0x14c, "x64": 0x8664, "loongarch64": 0x6264}
 APP = "EDK2/edk2_mod/edk2-edk2-stable201911/MdeModulePkg/Application/"
-SOURCES = ("VtoyTool/*.c", "VtoyTool/*.h", "VtoyTool/BabyISO/*.[ch]", "VtoyTool/build.sh",
+SOURCES = ("LZIP/smallz4cat.c", "License/license-smallz4.txt", "VtoyTool/*.c", "VtoyTool/*.h", "VtoyTool/BabyISO/*.[ch]", "VtoyTool/build.sh",
            "IMG/loongarch64-*.sha256", "IMG/loongarch64-debian-inputs.tsv", "scripts/loong64-debian.py",
            "License/loongarch64-debian/*", APP+"Ventoy/*", APP+"VtoyUtil/*", "EDK2/build-apps.sh", "EDK2/efifs-ventoy.patch", "IMG/mk*cpio.sh",
            "IMG/cpio*/**/*", "IMG/vtloopex/**/*", "IMG/mkloopex.sh", "scripts/build-runtime.sh", "scripts/test-efi-layout.c",
@@ -121,6 +121,9 @@ def check_loongarch(outer, nested, probe_tools):
             lzma.decompress(files[bb+"busyboxl64.xz"][1]) == busy, "wrong LoongArch64 ash")
     require(nested["tool/dmsetupla64"][0] & 0o111 and
             b"--library-path" in nested["tool/dmsetupla64"][1], "wrong dmsetup launcher")
+    mode, decoder = nested.get("tool/lz4cat", (0, b""))
+    require(mode & 0o111 and decoder[:6] == b"\x7fELF\x02\x01" and
+            decoder[18:20] == struct.pack("<H", 258), "missing or invalid loong64 lz4cat")
     if not probe_tools:
         return
     emu = str(Path(os.environ.get("QURTOY_QEMU_DIR") or "")/"qemu-loongarch64")
@@ -139,6 +142,18 @@ def check_loongarch(outer, nested, probe_tools):
         require(all(a in apps for a in (b"ash", b"sh", b"cpio", b"xz", b"hexdump")), "BusyBox applets")
         require(run(root/"busybox", "xzcat", stdin=files["ventoy/tool.cpio.xz"][1]) ==
                 lzma.decompress(files["ventoy/tool.cpio.xz"][1]), "BusyBox tool unpack")
+        # init_chain uses a filename and the legacy 02 21 4c 18 format.
+        # Cross an 8 MiB legacy block boundary to catch truncated output.
+        exe = root/"lz4cat"
+        exe.write_bytes(decoder)
+        exe.chmod(0o755)
+        sample = b"070701" + bytes(range(256)) * 32769 + b"TRAILER!!!"
+        compressed = subprocess.check_output(["lz4", "-l", "-c"], input=sample, timeout=30)
+        archive = root/"initrd000.xx"
+        archive.write_bytes(compressed)
+        require(compressed[:4] == bytes.fromhex("02214c18") and run(exe, archive) == sample,
+                "loong64 legacy LZ4 decode failed")
+        print("PASS loong64 lz4cat legacy multiblock", digest(decoder))
         loader = root/"ld-linux-loongarch-lp64d.so.1"
         require(b"Usage:" in run(loader, "--inhibit-cache", "--library-path", root,
                                  root/"dmsetup", "help"), "dmsetup loader failed")

@@ -20,6 +20,9 @@ if [[ -z ${1:-} ]]; then
 fi
 install -m755 "$1" "$tool/vtoytool/00/vtoytool_l64"
 install -m755 cpio_x86/ventoy/tool/*.sh "$tool/"
+# init_chain runs before the ISO's /init and libraries are available.
+loongarch64-linux-gnu-gcc -Os -static -s -D_FILE_OFFSET_BITS=64 \
+    "$root/LZIP/smallz4cat.c" -o "$tool/lz4cat"
 loongarch64-linux-gnu-gcc -Os -static -s "$vtchmod_src" -o "$dest/busybox/vtchmodl64"
 install -m755 "$src/bin/busybox" "$dest/busybox/busybox"
 install -m755 "$src/bin/busybox" "$dest/busybox/l64"

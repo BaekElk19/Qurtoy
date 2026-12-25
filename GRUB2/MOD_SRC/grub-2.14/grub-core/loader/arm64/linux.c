@@ -45,7 +45,6 @@ static void *kernel_addr;
 static grub_uint64_t kernel_size;
 
 static char *linux_args;
-static grub_uint32_t cmdline_size;
 
 static grub_addr_t initrd_start;
 static grub_addr_t initrd_end;
@@ -448,6 +447,15 @@ grub_cmd_set_boot_opt (grub_command_t cmd __attribute__ ((unused)),
     int i;
     const char *vtdebug;
 
+    /* configfile creates a child environment for the ISO menu.  Preserve
+       the finalized archive length as well as its address for initrd.  */
+    if (grub_env_get ("ventoy_cpio_addr") && grub_env_get ("ventoy_cpio_size"))
+      {
+        if (grub_env_export ("ventoy_cpio_addr") ||
+            grub_env_export ("ventoy_cpio_size"))
+          return grub_errno;
+      }
+
     for (i = 0; i < argc; i++)
     {
         ventoy_linux_args[ventoy_linux_argc + (LINUX_MAX_ARGC / 2) ] = grub_strdup(argv[i]);
@@ -679,6 +687,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 {
   grub_file_t file = 0;
   struct linux_arch_kernel_header lh;
+  grub_size_t cmdline_size;
   grub_err_t err;
 
   grub_dl_ref (my_mod);
@@ -724,30 +733,26 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 
   grub_dprintf ("linux", "kernel @ %p\n", kernel_addr);
 
-  cmdline_size = grub_loader_cmdline_size (argc, argv) + sizeof (LINUX_IMAGE);
-  linux_args = grub_malloc (cmdline_size);
+  /* Size the final argv, including rdinit before the distribution's "--".
+     The serializer silently stops at the first argument that does not fit.  */
+  if (ventoy_linux_argc)
+    {
+      ventoy_bootopt_hook (argc, argv);
+      argc = ventoy_linux_argc;
+      argv = ventoy_linux_args;
+    }
+
+  cmdline_size = grub_loader_cmdline_size (argc, argv);
+  linux_args = grub_malloc (sizeof (LINUX_IMAGE) - 1 + cmdline_size);
   if (!linux_args)
     {
       grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
       goto fail;
     }
-  grub_memcpy (linux_args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
-
-  if (ventoy_linux_argc)
-  {
-      ventoy_bootopt_hook(argc, argv);
-      err = grub_create_loader_cmdline (ventoy_linux_argc, ventoy_linux_args,
-    				    linux_args + sizeof (LINUX_IMAGE) - 1,
-    				    cmdline_size,
-    				    GRUB_VERIFY_KERNEL_CMDLINE);  }
-  else
-  {      
-      err = grub_create_loader_cmdline (argc, argv,
-    				    linux_args + sizeof (LINUX_IMAGE) - 1,
-    				    cmdline_size,
-    				    GRUB_VERIFY_KERNEL_CMDLINE);
-  }
-
+  grub_memcpy (linux_args, LINUX_IMAGE, sizeof (LINUX_IMAGE) - 1);
+  err = grub_create_loader_cmdline (argc, argv,
+                                    linux_args + sizeof (LINUX_IMAGE) - 1,
+                                    cmdline_size, GRUB_VERIFY_KERNEL_CMDLINE);
   if (err)
     goto fail;
 

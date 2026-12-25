@@ -1384,6 +1384,15 @@ grub_exfat_get_file_chunk (grub_uint64_t part_start, grub_file_t file,
       logical_cluster++;
     }
 
+  /* The blocklist hook numbers image sectors in 512-byte units.  The
+     contiguous fast path already uses 2 KiB ISO sectors and skips this
+     conversion.  Keep physical disk LBAs in their native units.  */
+  for (i = 0; i < chunk_list->cur_chunk; i++)
+    {
+      chunk_list->chunk[i].img_start_sector >>= 2;
+      chunk_list->chunk[i].img_end_sector >>= 2;
+    }
+
 #ifdef MODE_EXFAT
 end:
 #endif

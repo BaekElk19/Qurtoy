@@ -20,7 +20,9 @@ readme = f"""Qurtoy {version}
 请完整解压。64 位 Windows 使用 Ventoy2Disk_X64.exe，32 位使用 Ventoy2Disk.exe。
 请先备份数据并核对目标 U 盘。全新安装会清空该盘，按制盘工具提示完成激活。
 将对应架构的 ISO 放入第一分区。昆仑 LoongArch64 兼容入口见 loongarch64-kunlun/。
-如遇兼容性问题，欢迎到 GitHub 反馈平台、启动方式、ISO 文件名，以及安装器或桌面是否出现。
+如遇兼容性问题，请在 GitHub 反馈机型、固件、启动模式、ISO 文件名和最后画面。
+龙芯 LoongArch64 如停在黑框，请拍下最后一行 Qurtoy LA 阶段编号。
+手动放过第一分区备用入口的用户，升级时请同步更新该入口，避免继续加载旧版引导文件。
 MIPS64 若失败请拍下 MIPS64 EFI、EFI first、EFI last、largest heap block 和 relocation failed 的内容。
 LoongArch64 的 BusyBox、dmsetup 等来自 Debian loong64。软件包清单见 License/loongarch64-debian/，配套源码包摘要见 materials.txt。
 复制许可和声明见 COPYING 和 License/。

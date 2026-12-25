@@ -12,7 +12,7 @@
 
 **获取激活码。** 可在微信公众号「小瞿进化录」领取，也可参考本仓库公开的验码逻辑，自行构造兼容的激活码。
 
-**下载安装包。** 在 [Releases](https://github.com/BaekElk19/Qurtoy/releases) 下载 `qurtoy-1.1.19-qur.1.0.8-windows.zip`，内含 64 位和 32 位 Windows 制盘工具、启动文件和许可声明。
+**下载安装包。** 在 [Releases](https://github.com/BaekElk19/Qurtoy/releases) 下载 `qurtoy-1.1.19-qur.1.0.9-windows.zip`，内含 64 位和 32 位 Windows 制盘工具、启动文件和许可声明。
 
 1. **安装。** 备份 U 盘，解压安装包，64 位 Windows 运行 `Ventoy2Disk_X64.exe`，32 位运行 `Ventoy2Disk.exe`，选中目标盘，按提示输入激活码并点击「激活」。首次安装会清空目标盘。
 2. **复制镜像。** 把镜像放到 U 盘的数据分区。可以混放多种架构的镜像，也可以分目录存放。
@@ -21,6 +21,14 @@
 <p><img src="docs/qurtoy-loongarch64-menu.png" width="640" alt="Qurtoy 1.1.19-qur.1.0.5 的龙芯启动菜单，显示两条测试 ISO"></p>
 
 *Qurtoy 1.1.19-qur.1.0.5 在 LoongArch64 QEMU 中的启动菜单。*
+
+## 1.0.9 启动修复
+
+- **飞腾等 ARM64 平台**。GRUB2 模式下保留完整的启动参数和附加启动脚本，避免进入镜像菜单后找不到 Live 文件系统。
+- **exFAT 数据分区**。修正 ISO 分散存放时的扇区换算，避免镜像映射出现空段。
+- **龙芯 LoongArch64**。正常模式补齐旧格式 LZ4 解压工具，解决因缺少 `lz4cat` 导致的 `INIT NOT FOUND`。如果选择模式后停住，请记录屏幕上最后一行 `Qurtoy LA` 编号。
+
+手动部署过第一分区备用入口的用户，请一并更新同架构的备用文件，以免固件继续加载旧版。
 
 ## 启动模式
 
@@ -41,12 +49,14 @@
 
 | 环境 | 版本 | 已验证到的阶段 |
 | --- | --- | --- |
-| 五架构全量 · QEMU | 1.1.19-qur.1.0.8 | `x86_64`、`i386`、`ARM64`、`LoongArch64`、`MIPS64EL` 全部通过 `full` 冒烟及 10 项对抗性启动测试（双 FAT32、第二分区定位、强制 ISO9660 驱动、无 GOP 文本回退） |
+| ARM64 · QEMU | 1.1.19-qur.1.0.9 | UOS 安装盘和 LiveCD 的启动文件样本在 GRUB2 模式下均执行了附加脚本，并成功挂载分段存放的 ISO。测试使用精简镜像，未验证完整安装与桌面。 |
+| 龙芯 LoongArch64 · QEMU | 1.1.19-qur.1.0.9 | 20260414 LiveCD 两种模式均到达串口登录提示。旧版 UOS 1070 安装镜像正常模式通过配置与内核校验，启动安装器服务，同时记录到内核模块加载服务失败。使用了临时虚拟机参数，图形桌面未验证。 |
+| 五架构全量 · QEMU | 1.1.19-qur.1.0.9 | `x86_64`、`i386`、`ARM64`、`LoongArch64`、`MIPS64EL` 全部通过 `full` 冒烟及 10 项对抗性启动测试（双 FAT32、第二分区定位、强制 ISO9660 驱动、无 GOP 文本回退） |
 | 龙芯 MIPS64EL · QEMU | 1.1.19-qur.1.0.8 | 完整验证 `BOOTMIPS.EFI` → GRUB 2.14 → 内核重定位 → 最小 Linux `/init`，串口与 USB 键盘均进入 `grub>`；实机待验证 |
 | 龙芯 LoongArch64 · QEMU | 1.1.19-qur.1.0.8 | 进入测试 EFI 程序，并通过 PE 交接探针与 BPI 内存表边界回归；新旧世界真机待验证 |
 | x86-64 · QEMU | 1.1.19-qur.1.0.8 | GRUB2 模式启动测试 ISO 至 Linux `/init`；Deepin udev 钩子回归通过 |
 | ARM64 / IA32 · QEMU | 1.1.19-qur.1.0.8 | 进入各架构测试 EFI 程序；ARM64 强制挂载 ISO9660（EfiFs v1.13 重建）通过 |
-| 昆仑实体主板与 UOS 真机 | 1.1.19-qur.1.0.8 | 飞腾/鲲鹏 ARM64、龙芯 3A4000 MIPS64EL、LoongArch64 新旧世界与真实 UOS 1070/1050u5 安装器及桌面尚待真机实测 |
+| 昆仑主板待复测 | 1.1.19-qur.1.0.9 | 飞腾 D2000 的 GRUB2 启动、龙芯 3A6000 的 LiveCD 黑框和 3A4000 的 LiveCD 正常模式 ELF 报错仍需现场确认。3A4000 遇到该报错可先选 GRUB2 模式。 |
 
 ## 提交测试记录
 
@@ -56,6 +66,6 @@
 
 ## 上游与许可
 
-Qurtoy 由 Qur 维护。已发布版本 **1.1.19-qur.1.0.8** 基于 Ventoy 1.1.19，感谢 longpanda 和 Ventoy 贡献者。[Ventoy 项目](https://github.com/ventoy/Ventoy)
+Qurtoy 由 Qur 维护。已发布版本 **1.1.19-qur.1.0.9** 基于 Ventoy 1.1.19，感谢 longpanda 和 Ventoy 贡献者。[Ventoy 项目](https://github.com/ventoy/Ventoy)
 
 Qurtoy 自有代码及对 Ventoy 自研模块的修改采用 GPL-3.0-or-later。第三方组件和图标适用各自的许可。[COPYING](COPYING) · [第三方许可](License/) · [Ventoy 标志许可](License/license-logo.txt) · [上游二进制材料清单](BLOB_List.md)
