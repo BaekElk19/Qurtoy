@@ -40,6 +40,12 @@ python3 scripts/check-runtime.py "$QURTOY_WINDOWS_BUILD/qurtoy-$(cat INSTALL/ven
 
 打包先生成临时 ZIP，验证 Windows 源码摘要、程序摘要、PE 架构、版本、引导材料、昆仑备用入口以及 FAT 内部文件后再改名。构建记录用于发现误用旧文件，不提供数字签名。授权生成器不参与构建。打包和公开分发前需核对第三方来源、许可和对应源码。
 
+### 候选包必测项
+
+[打包程序](scripts/package-windows.py) 在临时 ZIP 改名前调用 [引导回归](scripts/test-boot-regressions.py)。它会检查最终 ZIP 和引导工具，执行龙芯旧格式 LZ4 解压与错误架构、缺失、不可执行三种反例，运行下文的文件映射、EFI、MIPS、LoongArch、Deepin 和 GRUB 语法测试。需要上文列出的 Linux 编译器、QEMU user、ASan、UBSan 和 grub-script-check。任一用例失败都不会用新文件覆盖现有候选包。单独重跑时执行 `python3 scripts/test-boot-regressions.py /path/to/candidate.zip`。
+
+候选包通过本地检查后，正式分发前还须以该 ZIP 运行团队的系统模拟和真机回归。ARM64 安装盘和 LiveCD 要分别验证二级菜单、R、Ctrl+R 的启动参数、附加启动包和碎片盘挂载。龙芯要复核正常模式、GRUB2、LiveCD 图形菜单及安装器。MIPS 要核实 ELF 加载、重定位和内核交接。模拟器记录与昆仑主板验收分开保存。固件、系统镜像和维护授权均不随公开源码分发。
+
 ## 单独复核
 
 ```sh

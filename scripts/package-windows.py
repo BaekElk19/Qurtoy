@@ -63,6 +63,6 @@ with tempfile.TemporaryDirectory(dir=win) as temp:
                 add(f, f.relative_to(root))
         add(install/".qurtoy-materials-manifest","materials.txt")
         z.writestr(prefix+"/README.txt", readme.replace("\n", "\r\n").encode("utf-8-sig"))
-    subprocess.run([sys.executable, root/"scripts/check-runtime.py", path, install], check=True)
+    subprocess.run([sys.executable, root/"scripts/test-boot-regressions.py", path, install], check=True)
     path.replace(output)
 print(output)

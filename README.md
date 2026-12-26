@@ -12,7 +12,7 @@
 
 **获取激活码。** 可在微信公众号「小瞿进化录」领取，也可参考本仓库公开的验码逻辑，自行构造兼容的激活码。
 
-**下载安装包。** 在 [Releases](https://github.com/BaekElk19/Qurtoy/releases) 下载 `qurtoy-1.1.19-qur.1.0.9-windows.zip`，内含 64 位和 32 位 Windows 制盘工具、启动文件和许可声明。
+**下载安装包。** 在 [Releases](https://github.com/BaekElk19/Qurtoy/releases) 下载 `qurtoy-1.1.19-qur.1.1.0-windows.zip`，内含 64 位和 32 位 Windows 制盘工具、启动文件和许可声明。
 
 1. **安装。** 备份 U 盘，解压安装包，64 位 Windows 运行 `Ventoy2Disk_X64.exe`，32 位运行 `Ventoy2Disk.exe`，选中目标盘，按提示输入激活码并点击「激活」。首次安装会清空目标盘。
 2. **复制镜像。** 把镜像放到 U 盘的数据分区。可以混放多种架构的镜像，也可以分目录存放。
@@ -21,6 +21,12 @@
 <p><img src="docs/qurtoy-loongarch64-menu.png" width="640" alt="Qurtoy 1.1.19-qur.1.0.5 的龙芯启动菜单，显示两条测试 ISO"></p>
 
 *Qurtoy 1.1.19-qur.1.0.5 在 LoongArch64 QEMU 中的启动菜单。*
+
+## 1.1.0 阶段版
+
+本版沿用 1.0.9 的启动逻辑，新增打包前的自动回归检查。测试覆盖镜像分段映射、EFI 驱动、龙芯旧格式 LZ4 解压和 MIPS 内核重定位。各机型的实际兼容性以对应硬件、固件和镜像的测试结果为准。
+
+使用 GRUB2 模式时，可在 ISO 列表按 R 或 Ctrl+R，确认屏幕显示 GRUB2 后再选镜像。也可在二级菜单选择 GRUB2。反馈问题时请注明使用的入口，并记录 ISO 文件名、固件版本和最后画面。
 
 ## 1.0.9 启动修复
 
@@ -66,6 +72,6 @@
 
 ## 上游与许可
 
-Qurtoy 由 Qur 维护。已发布版本 **1.1.19-qur.1.0.9** 基于 Ventoy 1.1.19，感谢 longpanda 和 Ventoy 贡献者。[Ventoy 项目](https://github.com/ventoy/Ventoy)
+Qurtoy 由 Qur 维护。当前源码版本 **1.1.19-qur.1.1.0** 基于 Ventoy 1.1.19，感谢 longpanda 和 Ventoy 贡献者。[Ventoy 项目](https://github.com/ventoy/Ventoy)
 
 Qurtoy 自有代码及对 Ventoy 自研模块的修改采用 GPL-3.0-or-later。第三方组件和图标适用各自的许可。[COPYING](COPYING) · [第三方许可](License/) · [Ventoy 标志许可](License/license-logo.txt) · [上游二进制材料清单](BLOB_List.md)
